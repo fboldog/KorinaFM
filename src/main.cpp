@@ -14,6 +14,7 @@
 #include <QKeyEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QStandardPaths>
 #include <QTimer>
 
 using namespace Qt::StringLiterals;
@@ -34,7 +35,11 @@ int main(int argc, char **argv)
                      u"0.1.0"_s,
                      i18n("Keyboard-driven dual-pane file manager"),
                      KAboutLicense::GPL_V3);
-    about.setDesktopFileName(u"org.kde.korinafm"_s);
+    // The desktop file name doubles as the app ID that Qt registers with the desktop portal,
+    // which fails noisily when the app runs uninstalled from the build folder.
+    if (!QStandardPaths::locate(QStandardPaths::ApplicationsLocation, u"org.kde.korinafm.desktop"_s).isEmpty()) {
+        about.setDesktopFileName(u"org.kde.korinafm"_s);
+    }
     KAboutData::setApplicationData(about);
     QApplication::setWindowIcon(QIcon::fromTheme(u"system-file-manager"_s));
 

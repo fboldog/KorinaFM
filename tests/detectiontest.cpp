@@ -4,6 +4,8 @@
 #include "amigalha.h"
 #include "archives.h"
 
+#include <KProtocolInfo>
+
 #include <QFile>
 #include <QMimeDatabase>
 #include <QProcess>
@@ -131,6 +133,10 @@ void DetectionTest::detect()
     QFETCH(QString, path);
     QFETCH(QString, protocol);
     QVERIFY(!path.isEmpty());
+    // KDE's zip/tar workers come from kio-extras; without it libarchive takes over.
+    if (!protocol.isEmpty() && protocol != Archives::LibArchiveProtocol && !KProtocolInfo::isKnownProtocol(protocol)) {
+        protocol = Archives::LibArchiveProtocol;
+    }
     const QString mime = QMimeDatabase().mimeTypeForFile(path).name();
     QVERIFY2(protocolOf(path) == protocol, qPrintable(u"%1 (type %2): got \"%3\", expected \"%4\""_s.arg(path, mime, protocolOf(path), protocol)));
 }

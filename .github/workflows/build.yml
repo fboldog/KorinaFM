@@ -17,7 +17,7 @@ jobs:
             base-devel git cmake ninja extra-cmake-modules \
             qt6-base kio kxmlgui kconfig ki18n kiconthemes kcoreaddons \
             kjobwidgets kwidgetsaddons ktexteditor libarchive \
-            dbus
+            kio-extras dbus
 
       - uses: actions/checkout@v4
 
