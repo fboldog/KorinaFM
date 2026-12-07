@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QString>
+#include <QUrl>
+
+/*
+ * Deciding which files can be entered like folders, and with which KIO protocol.
+ *
+ * zip, tar, 7z and ar go to KDE's own archive worker (it can also write). Anything else is
+ * recognised by letting libarchive read the first bytes of the file, so an LHA archive
+ * is found whatever its name or registered type; those are listed by our libarchive:/ worker.
+ */
+namespace Archives
+{
+inline const QString LibArchiveProtocol = QStringLiteral("libarchive");
+
+// The protocol to browse the local file at path, or an empty string when it should be
+// opened in an application instead (not an archive, or a document that is a zip inside).
+QString protocolFor(const QString &localPath, const QString &mimeType);
+
+// True when libarchive can read the file as an archive (reads only the first bytes).
+bool libarchiveRecognizes(const QString &localPath);
+
+// True when url is the top of an archive, e.g. libarchive:/home/me/a.lha
+bool isArchiveRoot(const QUrl &url);
+
+// A libarchive:/ URL that doesn't lead into an archive file (e.g. after clicking a
+// parent folder in the path bar) becomes the plain file:/ URL.
+QUrl normalized(const QUrl &url);
+}

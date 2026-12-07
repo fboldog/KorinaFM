@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "archives.h"
+
+#include <KProtocolInfo>
+#include <KProtocolManager>
+
+#include <QFile>
+#include <QFileInfo>
+#include <QMimeDatabase>
+
+#include <archive.h>
+#include <archive_entry.h>
+
+using namespace Qt::StringLiterals;
+
+namespace
+{
+// Container formats that documents are built on. A type that inherits one of these
+// without being one (odt, docx, epub, jar, cbz...) is a document: Enter opens it.
+const QStringList &containerTypes()
+{
+    static const QStringList types{
+        u"application/zip"_s,
+        u"application/x-7z-compressed"_s,
+        u"application/vnd.rar"_s,
+        u"application/x-tar"_s,
+    };
+    return types;
+}
+
+bool isDocument(const QMimeType &mime)
+{
+    const QStringList names = QStringList{mime.name()} + mime.aliases();
+    for (const QString &container : containerTypes()) {
+        if (names.contains(container)) {
+            return false; // the container itself
+        }
+    }
+    for (const QString &container : containerTypes()) {
+        if (mime.inherits(container)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Media and text can't be archives; skip reading them.
+bool cannotBeArchive(const QMimeType &mime)
+{
+    const QString name = mime.name();
+    return name.startsWith(u"image/"_s) || name.startsWith(u"audio/"_s) || name.startsWith(u"video/"_s) || name.startsWith(u"font/"_s)
+        || mime.inherits(u"text/plain"_s);
+}
+
+QString kdeProtocolFor(const QMimeType &mime)
+{
+    const QStringList names = QStringList{mime.name()} + mime.aliases();
+    for (const QString &name : names) {
+        const QString protocol = KProtocolManager::protocolForArchiveMimetype(name);
+        if (!protocol.isEmpty() && protocol != Archives::LibArchiveProtocol) {
+            return protocol;
+        }
+    }
+    return {};
+}
+
+// The local archive file a libarchive:/ path leads into, or an empty string.
+QString archiveFileIn(const QString &path)
+{
+    QString prefix;
+    const QStringList parts = path.split(u'/', Qt::SkipEmptyParts);
+    for (const QString &part : parts) {
+        prefix += u'/' + part;
+        const QFileInfo info(prefix);
+        if (!info.exists()) {
+            return {};
+        }
+        if (info.isFile()) {
+            return prefix;
+        }
+    }
+    return {};
+}
+}
+
+bool Archives::libarchiveRecognizes(const QString &localPath)
+{
+    const QFileInfo info(localPath);
+    if (!info.isFile() || info.size() == 0) {
+        return false; // never block on FIFOs or devices
+    }
+    archive *a = archive_read_new();
+    archive_read_support_filter_all(a);
+    archive_read_support_format_all(a);
+    // Amiga LHA names are Latin-1; the default (Shift-JIS) can fail on the first name.
+    archive_read_set_options(a, "lha:hdrcharset=ISO-8859-1");
+    bool recognized = false;
+    if (archive_read_open_filename(a, QFile::encodeName(localPath).constData(), 16 * 1024) == ARCHIVE_OK) {
+        archive_entry *entry = nullptr;
+        const int result = archive_read_next_header(a, &entry);
+        if (result == ARCHIVE_OK || result == ARCHIVE_WARN) {
+            // mtree is a text manifest format; it matches plain files that happen to look like one.
+            const int format = archive_format(a) & ARCHIVE_FORMAT_BASE_MASK;
+            recognized = format != ARCHIVE_FORMAT_MTREE && format != ARCHIVE_FORMAT_RAW && format != ARCHIVE_FORMAT_EMPTY;
+        }
+    }
+    archive_read_free(a);
+    return recognized;
+}
+
+QString Archives::protocolFor(const QString &localPath, const QString &mimeType)
+{
+    const QMimeDatabase db;
+    const QMimeType mime = db.mimeTypeForName(mimeType);
+    if (mime.isValid() && isDocument(mime)) {
+        return {};
+    }
+    if (mime.isValid()) {
+        if (const QString protocol = kdeProtocolFor(mime); !protocol.isEmpty()) {
+            return protocol;
+        }
+        if (cannotBeArchive(mime)) {
+            return {};
+        }
+    }
+    return libarchiveRecognizes(localPath) ? LibArchiveProtocol : QString();
+}
+
+bool Archives::isArchiveRoot(const QUrl &url)
+{
+    if (url.isLocalFile()) {
+        return false;
+    }
+    if (url.scheme() != LibArchiveProtocol && KProtocolInfo::archiveMimetypes(url.scheme()).isEmpty()) {
+        return false;
+    }
+    return QFileInfo(url.adjusted(QUrl::StripTrailingSlash).path()).isFile();
+}
+
+QUrl Archives::normalized(const QUrl &url)
+{
+    if (url.scheme() != LibArchiveProtocol || !archiveFileIn(url.path()).isEmpty()) {
+        return url;
+    }
+    QUrl local = url;
+    local.setScheme(u"file"_s);
+    return local;
+}

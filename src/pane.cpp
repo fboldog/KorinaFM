@@ -1,0 +1,511 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "pane.h"
+#include "archives.h"
+#include "dirview.h"
+
+#include <KConfigGroup>
+#include <KDirLister>
+#include <KDirModel>
+#include <KDirSortFilterProxyModel>
+#include <KFilePlacesModel>
+#include <KIO/DropJob>
+#include <KIO/JobUiDelegateFactory>
+#include <KIO/OpenUrlJob>
+#include <KIO/Global>
+#include <KJobWidgets>
+#include <KLocalizedString>
+#include <KUrlComboBox>
+#include <KUrlNavigator>
+
+#include <QDir>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QHeaderView>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QTimer>
+#include <QVBoxLayout>
+
+using namespace Qt::StringLiterals;
+
+namespace
+{
+class ProxyModel : public KDirSortFilterProxyModel
+{
+public:
+    using KDirSortFilterProxyModel::KDirSortFilterProxyModel;
+
+    QVariant data(const QModelIndex &index, int role) const override
+    {
+        if (role == Qt::DisplayRole && index.column() == KDirModel::Size) {
+            const KDirModel *model = static_cast<const KDirModel *>(sourceModel());
+            if (model->itemForIndex(mapToSource(index)).isDir()) {
+                return QString();
+            }
+        }
+        return KDirSortFilterProxyModel::data(index, role);
+    }
+};
+
+class EditorKeyFilter : public QObject
+{
+public:
+    EditorKeyFilter(KUrlNavigator *navigator, DirView *view)
+        : QObject(navigator)
+        , m_navigator(navigator)
+        , m_view(view)
+    {
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::KeyPress) {
+            auto *keyEvent = static_cast<QKeyEvent *>(event);
+            if (keyEvent->key() == Qt::Key_Escape) {
+                m_navigator->setUrlEditable(false);
+                m_view->setFocus();
+                return true;
+            }
+            if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
+                // Let the navigator take the new URL first, then return to the list.
+                QTimer::singleShot(0, m_navigator, [this] {
+                    m_navigator->setUrlEditable(false);
+                    m_view->setFocus();
+                });
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    KUrlNavigator *m_navigator;
+    DirView *m_view;
+};
+}
+
+Pane::Pane(KFilePlacesModel *places, QWidget *parent)
+    : QWidget(parent)
+    , m_navigator(new KUrlNavigator(places, QUrl::fromLocalFile(QDir::homePath()), this))
+    , m_view(new DirView(this))
+    , m_model(new KDirModel(this))
+    , m_proxy(new ProxyModel(this))
+    , m_filterLabel(new QLabel(this))
+    , m_statusLabel(new QLabel(this))
+{
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(2);
+    layout->addWidget(m_navigator);
+    layout->addWidget(m_view, 1);
+    layout->addWidget(m_filterLabel);
+    layout->addWidget(m_statusLabel);
+
+    m_navigator->setPlacesSelectorVisible(true);
+    m_navigator->setUrlEditable(false);
+    m_navigator->editor()->setFocusPolicy(Qt::ClickFocus);
+    m_navigator->editor()->lineEdit()->installEventFilter(new EditorKeyFilter(m_navigator, m_view));
+
+    m_model->dirLister()->setAutoErrorHandlingEnabled(true);
+    m_model->setDropsAllowed(KDirModel::DropOnDirectory);
+    m_proxy->setSourceModel(m_model);
+    m_proxy->setSortFoldersFirst(true);
+    m_proxy->setFilterCaseSensitivity(Qt::CaseInsensitive);
+    m_proxy->setFilterKeyColumn(KDirModel::Name);
+    m_view->setModel(m_proxy);
+    m_view->sortByColumn(KDirModel::Name, Qt::AscendingOrder);
+
+    QHeaderView *header = m_view->header();
+    for (int column : {KDirModel::Permissions, KDirModel::Owner, KDirModel::Group, KDirModel::Type}) {
+        header->setSectionHidden(column, true);
+    }
+    header->setSectionResizeMode(KDirModel::Name, QHeaderView::Stretch);
+    header->setSectionResizeMode(KDirModel::Size, QHeaderView::Interactive);
+    header->setSectionResizeMode(KDirModel::ModifiedTime, QHeaderView::Interactive);
+    const QFontMetrics fm(font());
+    header->resizeSection(KDirModel::Size, fm.horizontalAdvance(u"0000.0 MiB"_s) + 24);
+    header->resizeSection(KDirModel::ModifiedTime, fm.horizontalAdvance(u"00/00/0000 00:00 AM"_s) + 24);
+
+    m_filterLabel->setVisible(false);
+    m_filterLabel->setContentsMargins(6, 0, 6, 0);
+    m_statusLabel->setContentsMargins(6, 0, 6, 2);
+    m_statusLabel->setTextFormat(Qt::PlainText);
+    m_statusLabel->setFont(QFontDatabase::systemFont(QFontDatabase::SmallestReadableFont));
+
+    connect(m_navigator, &KUrlNavigator::urlChanged, this, [this](const QUrl &url) {
+        if (const QUrl local = Archives::normalized(url); local != url) {
+            m_navigator->setLocationUrl(local); // left the archive through the path bar
+            return;
+        }
+        openUrlInModel(url);
+        Q_EMIT urlChanged(url);
+    });
+    connect(m_navigator, &KUrlNavigator::activated, this, [this] {
+        Q_EMIT activated(this);
+    });
+    connect(m_navigator, &KUrlNavigator::urlsDropped, this, [](const QUrl &destination, QDropEvent *event) {
+        KIO::drop(event, destination);
+    });
+
+    KDirLister *lister = m_model->dirLister();
+    connect(lister, &KCoreDirLister::completed, this, [this] {
+        applyPendingSelection();
+        ensureCursor();
+        updateStatus();
+    });
+    connect(m_proxy, &QAbstractItemModel::rowsInserted, this, [this] {
+        if (m_pendingSelect.isValid()) {
+            applyPendingSelection();
+        }
+        ensureCursor();
+        updateStatus();
+    });
+    connect(m_proxy, &QAbstractItemModel::rowsRemoved, this, [this] {
+        ensureCursor();
+        updateStatus();
+    });
+    connect(m_proxy, &QAbstractItemModel::modelReset, this, [this] {
+        ensureCursor();
+        updateStatus();
+    });
+    connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &Pane::updateStatus);
+
+    connect(m_view, &DirView::focusReceived, this, [this] {
+        Q_EMIT activated(this);
+    });
+    connect(m_view, &DirView::openRequested, this, &Pane::openIndex);
+    connect(m_view, &QAbstractItemView::activated, this, [this](const QModelIndex &index) {
+        openIndex(index, false);
+    });
+    connect(m_view, &DirView::enterRequested, this, [this](const QModelIndex &index) {
+        const KFileItem item = itemAt(index);
+        if (!item.isNull() && item.isDir()) {
+            openItem(item, false);
+        }
+    });
+    connect(m_view, &DirView::goUpRequested, this, &Pane::goUp);
+    connect(m_view, &DirView::backspacePressed, this, [this] {
+        if (!m_filter.isEmpty()) {
+            setFilter(m_filter.chopped(1));
+        } else {
+            goUp();
+        }
+    });
+    connect(m_view, &DirView::escapePressed, this, [this] {
+        if (!m_filter.isEmpty()) {
+            setFilter(QString());
+        } else {
+            clearSelection();
+        }
+    });
+    connect(m_view, &DirView::filterTyped, this, [this](const QString &text) {
+        setFilter(m_filter + text);
+    });
+    connect(m_view, &DirView::contextMenuRequested, this, &Pane::contextMenuRequested);
+    connect(m_view, &DirView::dropped, this, &Pane::handleDrop);
+
+    openUrlInModel(m_navigator->locationUrl());
+}
+
+QUrl Pane::url() const
+{
+    return m_navigator->locationUrl();
+}
+
+void Pane::setUrl(const QUrl &url, const QUrl &selectUrl)
+{
+    if (!url.isValid()) {
+        return;
+    }
+    m_pendingSelect = selectUrl;
+    if (url.matches(m_navigator->locationUrl(), QUrl::StripTrailingSlash)) {
+        applyPendingSelection();
+        return;
+    }
+    m_navigator->setLocationUrl(url);
+}
+
+void Pane::selectUrlWhenListed(const QUrl &url)
+{
+    m_pendingSelect = url;
+    applyPendingSelection();
+}
+
+void Pane::openUrlInModel(const QUrl &url)
+{
+    m_filter.clear();
+    m_proxy->setFilterFixedString(QString());
+    m_filterLabel->setVisible(false);
+    m_model->openUrl(url);
+}
+
+void Pane::goUp()
+{
+    const QUrl current = url();
+    QUrl parent;
+    QUrl select = current;
+    if (Archives::isArchiveRoot(current)) {
+        const QFileInfo archive(current.adjusted(QUrl::StripTrailingSlash).path());
+        parent = QUrl::fromLocalFile(archive.absolutePath());
+        select = QUrl::fromLocalFile(archive.absoluteFilePath());
+    } else {
+        parent = KIO::upUrl(current);
+    }
+    if (parent.matches(current, QUrl::StripTrailingSlash)) {
+        return;
+    }
+    setUrl(parent, select);
+}
+
+void Pane::goBack()
+{
+    const QUrl from = url();
+    if (m_navigator->goBack()) {
+        // Coming back out of a subfolder: put the cursor on it.
+        if (KIO::upUrl(from).matches(url(), QUrl::StripTrailingSlash)) {
+            m_pendingSelect = from;
+        }
+    }
+}
+
+void Pane::goForward()
+{
+    m_navigator->goForward();
+}
+
+void Pane::goHome()
+{
+    setUrl(QUrl::fromLocalFile(QDir::homePath()));
+}
+
+void Pane::reload()
+{
+    const KFileItem item = currentItem();
+    m_pendingSelect = item.isNull() ? QUrl() : item.url();
+    m_model->openUrl(url(), KDirModel::Reload);
+}
+
+void Pane::editLocation()
+{
+    m_navigator->setUrlEditable(true);
+    m_navigator->setFocus();
+    m_navigator->editor()->lineEdit()->selectAll();
+}
+
+void Pane::setActive(bool active)
+{
+    m_active = active;
+    m_navigator->setActive(active);
+    m_view->setActivePane(active);
+}
+
+bool Pane::isActive() const
+{
+    return m_active;
+}
+
+void Pane::focusView()
+{
+    m_view->setFocus();
+}
+
+KFileItem Pane::itemAt(const QModelIndex &proxyIndex) const
+{
+    if (!proxyIndex.isValid()) {
+        return {};
+    }
+    return m_model->itemForIndex(m_proxy->mapToSource(proxyIndex));
+}
+
+KFileItem Pane::currentItem() const
+{
+    return itemAt(m_view->currentIndex());
+}
+
+KFileItemList Pane::targetItems() const
+{
+    QModelIndexList rows = m_view->selectionModel()->selectedRows(KDirModel::Name);
+    std::sort(rows.begin(), rows.end(), [](const QModelIndex &a, const QModelIndex &b) {
+        return a.row() < b.row();
+    });
+    KFileItemList items;
+    for (const QModelIndex &index : std::as_const(rows)) {
+        const KFileItem item = itemAt(index);
+        if (!item.isNull()) {
+            items << item;
+        }
+    }
+    if (items.isEmpty()) {
+        const KFileItem item = currentItem();
+        if (!item.isNull()) {
+            items << item;
+        }
+    }
+    return items;
+}
+
+void Pane::selectAll()
+{
+    m_view->selectAll();
+}
+
+void Pane::clearSelection()
+{
+    m_view->clearSelection();
+}
+
+void Pane::invertSelection()
+{
+    m_view->invertSelection();
+}
+
+void Pane::setShowHiddenFiles(bool show)
+{
+    KDirLister *lister = m_model->dirLister();
+    if (lister->showHiddenFiles() == show) {
+        return;
+    }
+    const KFileItem item = currentItem();
+    m_pendingSelect = item.isNull() ? QUrl() : item.url();
+    lister->setShowHiddenFiles(show);
+    lister->emitChanges();
+    applyPendingSelection();
+    ensureCursor();
+}
+
+void Pane::openIndex(const QModelIndex &index, bool external)
+{
+    const KFileItem item = itemAt(index);
+    if (!item.isNull()) {
+        openItem(item, external);
+    }
+}
+
+void Pane::openItem(const KFileItem &item, bool external)
+{
+    if (!external && item.isDir()) {
+        setUrl(item.targetUrl());
+        return;
+    }
+
+    // Archives are browsed like folders through KIO's archive protocols (zip:/, tar:/, ...).
+    if (!external && item.targetUrl().isLocalFile()) {
+        const QString protocol = Archives::protocolFor(item.targetUrl().toLocalFile(), item.mimetype());
+        if (!protocol.isEmpty()) {
+            QUrl archiveUrl = item.targetUrl();
+            archiveUrl.setScheme(protocol);
+            setUrl(archiveUrl);
+            // KUrlNavigator re-checks zip:/tar:/... URLs against the file's registered type
+            // and turns them back into file:/ when another package claims the extension.
+            // libarchive:/ URLs are left alone, so use that instead.
+            if (url().isLocalFile() && protocol != Archives::LibArchiveProtocol) {
+                archiveUrl.setScheme(Archives::LibArchiveProtocol);
+                setUrl(archiveUrl);
+            }
+            return;
+        }
+    }
+
+    auto *job = new KIO::OpenUrlJob(item.targetUrl(), item.mimetype());
+    job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window()));
+    job->setShowOpenOrExecuteDialog(true);
+    job->start();
+}
+
+void Pane::setFilter(const QString &filter)
+{
+    m_filter = filter;
+    m_proxy->setFilterFixedString(filter);
+    m_filterLabel->setVisible(!filter.isEmpty());
+    m_filterLabel->setText(i18n("Filter: %1", filter));
+    if (!filter.isEmpty() && m_proxy->rowCount() > 0) {
+        m_view->setCursorIndex(m_proxy->index(0, 0)); // best match first
+    } else {
+        ensureCursor();
+    }
+    updateStatus();
+}
+
+void Pane::applyPendingSelection()
+{
+    if (!m_pendingSelect.isValid()) {
+        return;
+    }
+    const QModelIndex source = m_model->indexForUrl(m_pendingSelect.adjusted(QUrl::StripTrailingSlash));
+    if (!source.isValid()) {
+        return;
+    }
+    const QModelIndex index = m_proxy->mapFromSource(source);
+    if (index.isValid()) {
+        m_view->setCursorIndex(index);
+        m_pendingSelect.clear();
+    }
+}
+
+void Pane::ensureCursor()
+{
+    if (m_view->currentIndex().isValid() || m_proxy->rowCount() == 0) {
+        return;
+    }
+    m_view->setCursorIndex(m_proxy->index(0, 0));
+}
+
+void Pane::updateStatus()
+{
+    int folders = 0;
+    int files = 0;
+    const int rows = m_proxy->rowCount();
+    for (int row = 0; row < rows; ++row) {
+        const KFileItem item = itemAt(m_proxy->index(row, 0));
+        if (item.isDir()) {
+            ++folders;
+        } else {
+            ++files;
+        }
+    }
+
+    QString text = i18n("%1, %2", i18np("1 folder", "%1 folders", folders), i18np("1 file", "%1 files", files));
+
+    const QModelIndexList selected = m_view->selectionModel()->selectedRows(KDirModel::Name);
+    if (!selected.isEmpty()) {
+        KIO::filesize_t size = 0;
+        for (const QModelIndex &index : selected) {
+            const KFileItem item = itemAt(index);
+            if (!item.isDir()) {
+                size += item.size();
+            }
+        }
+        text += u" — "_s + i18np("1 selected (%2)", "%1 selected (%2)", selected.count(), KIO::convertSize(size));
+    }
+    m_statusLabel->setText(text);
+}
+
+void Pane::handleDrop(QDropEvent *event, const QModelIndex &target)
+{
+    QUrl destination = url();
+    const KFileItem item = itemAt(target);
+    if (!item.isNull() && item.isDir()) {
+        destination = item.targetUrl();
+    }
+    KIO::DropJob *job = KIO::drop(event, destination);
+    KJobWidgets::setWindow(job, window());
+}
+
+void Pane::saveState(KConfigGroup &group) const
+{
+    group.writeEntry("Url", url().toString());
+    group.writeEntry("Header", m_view->header()->saveState());
+}
+
+void Pane::restoreState(const KConfigGroup &group)
+{
+    const QByteArray header = group.readEntry("Header", QByteArray());
+    if (!header.isEmpty()) {
+        m_view->header()->restoreState(header);
+    }
+    const QUrl saved(group.readEntry("Url", QString()));
+    if (saved.isValid() && !saved.isEmpty()) {
+        setUrl(saved);
+    }
+}

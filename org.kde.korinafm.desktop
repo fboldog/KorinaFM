@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=KorinaFM
+GenericName=File Manager
+Comment=Keyboard-driven dual-pane file manager
+Exec=korinafm %u
+Icon=system-file-manager
+Terminal=false
+Categories=Qt;KDE;System;FileTools;FileManager;
+MimeType=inode/directory;

@@ -1,0 +1,22 @@
+{
+    "KDE-KIO-Protocols": {
+        "libarchive": {
+            "Class": ":local",
+            "Icon": "package-x-generic",
+            "protocol": "libarchive",
+            "input": "filesystem",
+            "output": "filesystem",
+            "listing": ["Name", "Type", "Size", "Date", "Access", "Link"],
+            "reading": true,
+            "source": true,
+            "writing": false,
+            "deleting": false,
+            "makedir": false,
+            "moving": false,
+            "linking": false,
+            "copyFromFile": false,
+            "copyToFile": false,
+            "determineMimetypeFromExtension": true
+        }
+    }
+}
