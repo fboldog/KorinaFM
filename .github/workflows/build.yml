@@ -77,3 +77,12 @@ jobs:
         run: |
           QT_PLUGIN_PATH="$PWD/macos/.work/kf6/lib/plugins" \
             ctest --test-dir build-macos --output-on-failure
+
+      - name: Bundle
+        run: macos/build.sh --bundle
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KorinaFM-macos-${{ runner.arch }}
+          path: build-macos/dist/KorinaFM.dmg
+          compression-level: 0  # already compressed

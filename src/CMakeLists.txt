@@ -29,4 +29,15 @@ target_link_libraries(korinafm PRIVATE
     LibArchive::LibArchive
 )
 
+if(APPLE)
+    set_target_properties(korinafm PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME "KorinaFM"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "org.kde.korinafm"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_LONG_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_COPYRIGHT "GPL-3.0-or-later"
+    )
+endif()
+
 install(TARGETS korinafm ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
