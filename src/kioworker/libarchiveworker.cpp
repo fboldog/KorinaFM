@@ -60,10 +60,12 @@ struct Node {
 
 // Entry names are UTF-8 in modern archives, but old ones (Amiga LHA, DOS zip) carry
 // 8-bit names; fall back to Latin-1 so they still show up instead of failing.
+// Names are normalized to NFC: libarchive on macOS converts to decomposed UTF-8-MAC,
+// which would not match the precomposed paths in URLs.
 QString decodeName(const char *utf8, const char *raw)
 {
     if (utf8) {
-        return QString::fromUtf8(utf8);
+        return QString::fromUtf8(utf8).normalized(QString::NormalizationForm_C);
     }
     if (!raw) {
         return {};
@@ -73,7 +75,7 @@ QString decodeName(const char *utf8, const char *raw)
     if (decoder.hasError()) {
         text = QString::fromLatin1(raw);
     }
-    return text;
+    return text.normalized(QString::NormalizationForm_C);
 }
 
 // Splits an inner path into clean components; drops "", "." and "..".

@@ -33,3 +33,47 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: dbus-run-session -- ctest --test-dir build --output-on-failure
+
+  macos:
+    name: macOS (Homebrew Qt 6, KF6 from source)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          brew install ninja bison gettext extra-cmake-modules karchive libarchive \
+            qtbase qtdeclarative qttools qtsvg qtspeech qtmultimedia
+          echo "QT_VERSION=$(brew list --versions qtbase | awk '{print $2}')" >> "$GITHUB_ENV"
+
+      # The KDE Frameworks build takes a long time; reuse it until the script or Qt changes.
+      # KF uses Qt private headers, so a Qt update needs a rebuild.
+      - name: Cache KDE Frameworks
+        uses: actions/cache@v4
+        with:
+          path: macos/.work/kf6
+          key: kf6-${{ runner.os }}-${{ runner.arch }}-qt${{ env.QT_VERSION }}-${{ hashFiles('macos/build.sh') }}
+
+      - name: Build KDE Frameworks
+        # Marker files live in the uncached build dir, so the script would rebuild
+        # everything; skip it when the cache restored the install prefix.
+        run: |
+          if [ -f macos/.work/kf6/lib/cmake/KF6TextEditor/KF6TextEditorConfig.cmake ]; then
+            echo "Restored from cache"
+          else
+            macos/build.sh --deps
+          fi
+
+      - name: Build
+        run: macos/build.sh --app -DBUILD_TESTING=ON
+
+      - name: Test
+        # lha is not in Homebrew, so the tests that need it skip themselves.
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          QT_PLUGIN_PATH="$PWD/macos/.work/kf6/lib/plugins" \
+            ctest --test-dir build-macos --output-on-failure

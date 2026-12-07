@@ -47,6 +47,9 @@ void ArchiveTest::initTestCase()
     // The worker plugin is built into bin/kf6/kio, next to this test.
     QCoreApplication::addLibraryPath(QCoreApplication::applicationDirPath());
     QStandardPaths::setTestModeEnabled(true);
+    // KIO puts its worker sockets here. In test mode on macOS it points to ~/.qttest/...,
+    // which Qt does not create.
+    QVERIFY(QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)));
     QVERIFY(m_dir.isValid());
 
     QByteArray blob(150000, Qt::Uninitialized);

@@ -3,3 +3,5 @@
 *.user
 .cache/
 compile_commands.json
+/macos/.work/
+/macos/*.log
