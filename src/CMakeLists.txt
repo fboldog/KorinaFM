@@ -8,7 +8,7 @@ target_sources(korinafm PRIVATE
     dirview.cpp dirview.h
     commandpalette.cpp commandpalette.h
     fileops.cpp fileops.h
-    viewerdialog.cpp viewerdialog.h
+    viewerloader.cpp viewerloader.h viewerplugin.h
     korinafm.qrc
 )
 
@@ -23,7 +23,6 @@ target_link_libraries(korinafm PRIVATE
     KF6::KIOGui
     KF6::KIOWidgets
     KF6::KIOFileWidgets
-    KF6::TextEditor
     KF6::WidgetsAddons
     KF6::XmlGui
     LibArchive::LibArchive
@@ -41,3 +40,5 @@ if(APPLE)
 endif()
 
 install(TARGETS korinafm ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+
+add_subdirectory(viewer)

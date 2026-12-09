@@ -103,6 +103,11 @@ and reading through KIO) and `tests/detectiontest.cpp`; run with `ctest --test-d
 Not yet: archives inside archives, and Amiga disk images (.adf, .dms), which libarchive
 can't read.
 
+**Startup:** the F3 viewer is a plugin (`src/viewer/`, loaded by `src/viewerloader.cpp`), so
+KTextEditor and the ~20 libraries behind it (QML, spell checking, text-to-speech with an
+audio stack) are not loaded at startup. A background thread loads them 500 ms after the
+window is shown; the first F3 then only waits for KTextEditor's one-time setup (~50 ms).
+
 Extra keys beyond the table below: Left / Right go up / enter a folder, Shift+Enter opens
 a folder or archive in its default app, Shift+arrows mark while moving, Ctrl+Z undoes the
 last file operation, Ctrl+Shift+C copies the location of the selected items.

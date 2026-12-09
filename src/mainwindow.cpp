@@ -4,7 +4,8 @@
 #include "dirview.h"
 #include "fileops.h"
 #include "pane.h"
-#include "viewerdialog.h"
+#include "viewerloader.h"
+#include "viewerplugin.h"
 
 #include <KActionCollection>
 #include <KConfigGroup>
@@ -235,7 +236,8 @@ void MainWindow::viewFile()
         activePane()->setUrl(item.targetUrl());
         return;
     }
-    if (!ViewerDialog::view(item, this)) {
+    ViewerPlugin *viewer = ViewerLoader::instance()->viewer();
+    if (!viewer || !viewer->view(item, this)) {
         auto *job = new KIO::OpenUrlJob(item.targetUrl(), item.mimetype());
         job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, this));
         job->start();

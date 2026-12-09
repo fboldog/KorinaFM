@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mainwindow.h"
+#include "viewerloader.h"
 
 #include <KAboutData>
 #include <KIconTheme>
@@ -25,8 +26,10 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     // Run from the build tree: let KIO find the libarchive:/ worker built next to us
     // (it is installed into the regular plugin path otherwise).
+    // Same for the F3 viewer plugin, built into bin/plugins/korinafm.
     if (const QString appDir = QCoreApplication::applicationDirPath(); QFileInfo::exists(appDir + u"/kf6/kio"_s)) {
         QCoreApplication::addLibraryPath(appDir);
+        QCoreApplication::addLibraryPath(appDir + u"/plugins"_s);
     }
     KLocalizedString::setApplicationDomain("korinafm");
 
@@ -56,9 +59,13 @@ int main(int argc, char **argv)
 
     auto *window = new MainWindow(urls);
     window->show();
+    // Load the F3 viewer (KTextEditor) once the window is up and the folders are listed.
+    QTimer::singleShot(500, window, [] {
+        ViewerLoader::instance()->preload();
+    });
     // Development aids, used for screenshots and smoke tests:
     //   KORINAFM_KEYS="Down,Space,Ctrl+Shift+P"  key presses sent to the focused widget, 150 ms apart
-    //   KORINAFM_GRAB=/path.png                   saves a picture of the window (and popups) and quits
+    //   KORINAFM_GRAB=/path.png                   saves a picture of the window (with popups and dialogs) and quits
     const QStringList keys = qEnvironmentVariable("KORINAFM_KEYS").split(u',', Qt::SkipEmptyParts);
     int delay = 1200;
     for (const QString &key : keys) {
@@ -100,7 +107,7 @@ int main(int argc, char **argv)
             QPixmap picture = window->grab();
             QPainter painter(&picture);
             for (QWidget *top : QApplication::topLevelWidgets()) {
-                if (top != window && top->isVisible() && top->windowType() == Qt::Popup) {
+                if (top != window && top->isVisible() && (top->windowType() == Qt::Popup || top->windowType() == Qt::Dialog)) {
                     painter.drawPixmap(window->mapFromGlobal(top->pos()), top->grab());
                 }
             }
