@@ -4,6 +4,8 @@
 #include "dirview.h"
 #include "fileops.h"
 #include "pane.h"
+#include "newdiskdialog.h"
+#include "settingsdialog.h"
 #include "viewerloader.h"
 #include "viewerplugin.h"
 
@@ -17,6 +19,7 @@
 #include <KIO/JobUiDelegateFactory>
 #include <KLocalizedString>
 #include <KSharedConfig>
+#include <KMessageBox>
 #include <KStandardAction>
 #include <KToggleAction>
 
@@ -96,6 +99,8 @@ void MainWindow::setupActions()
                  {QKeySequence(Qt::SHIFT | Qt::Key_Delete), QKeySequence(Qt::SHIFT | Qt::Key_F8)},
                  &MainWindow::deleteFiles);
     createAction(u"file_properties"_s, i18n("Properties"), u"document-properties"_s, {QKeySequence(Qt::ALT | Qt::Key_Return)}, &MainWindow::showProperties);
+    createAction(u"file_new_disk"_s, i18n("New Amiga Disk Image…"), u"media-floppy"_s, {}, &MainWindow::createDiskImage);
+    KStandardAction::preferences(this, &MainWindow::showSettings, actionCollection());
     createAction(u"open_terminal"_s, i18n("Open Terminal Here"), u"utilities-terminal"_s, {QKeySequence(Qt::SHIFT | Qt::Key_F4)}, &MainWindow::openTerminal);
     KStandardAction::quit(this, &MainWindow::close, actionCollection());
 
@@ -269,6 +274,26 @@ void MainWindow::renameFiles()
             pane->selectUrlWhenListed(urls.first());
         }
     });
+}
+
+void MainWindow::createDiskImage()
+{
+    Pane *pane = activePane();
+    if (!pane->url().isLocalFile()) {
+        KMessageBox::information(this, i18n("New disk images can only be created in a local folder."));
+        return;
+    }
+    auto *dialog = new NewDiskDialog(pane->url().toLocalFile(), this);
+    connect(dialog, &NewDiskDialog::created, pane, &Pane::selectUrlWhenListed);
+    connect(dialog, &QDialog::finished, this, &MainWindow::restoreFocusAfterPopup);
+    dialog->open();
+}
+
+void MainWindow::showSettings()
+{
+    auto *dialog = new SettingsDialog(this);
+    connect(dialog, &QDialog::finished, this, &MainWindow::restoreFocusAfterPopup);
+    dialog->open();
 }
 
 void MainWindow::createFolder()

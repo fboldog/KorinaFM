@@ -5,16 +5,28 @@
 // URL layout: libarchive:/home/me/Games/Turrican.lha/data/intro.iff
 //             └── path to the archive file ──┘└─ path inside it ─┘
 //
+// adf:/ — the same worker for Amiga floppy images (.adf, .adz) with an AmigaDOS file system.
+// They are read natively by AmigaDisk; changes (put, mkdir, del, rename) go through amitools'
+// xdftool when the user has set it up and allowed writing (see amigasettings.h).
+//
 // The archive's table of contents is scanned once and cached for as long as the file's
 // size and modification time stay the same; KIO keeps idle workers around, so browsing
 // within one archive does not rescan it.
+
+#include "amigadisk.h"
+#include "amigasettings.h"
 
 #include <KIO/WorkerBase>
 
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QFile>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QFileInfo>
+#include <QLockFile>
+#include <QProcess>
+#include <QTemporaryDir>
 #include <QMimeDatabase>
 #include <QStringDecoder>
 #include <QUrl>
@@ -53,6 +65,7 @@ struct Node {
     qint64 size = 0;
     qint64 mtime = 0;
     QString symlinkTarget;
+    QString comment;
     QString hardlinkTarget; // inner path of the entry holding the data (tar hard links)
     int headerIndex = -1; // position in the archive; -1 for folders implied by paths
     std::map<QString, int> children;
@@ -124,8 +137,9 @@ ArchivePtr openArchive(const QString &path, QString &error, const QByteArray &op
 class LibArchiveWorker : public KIO::WorkerBase
 {
 public:
-    LibArchiveWorker(const QByteArray &pool, const QByteArray &app)
-        : KIO::WorkerBase("libarchive", pool, app)
+    LibArchiveWorker(const QByteArray &protocol, const QByteArray &pool, const QByteArray &app)
+        : KIO::WorkerBase(protocol, pool, app)
+        , m_writable(protocol == "adf")
     {
     }
 
@@ -133,15 +147,28 @@ public:
     KIO::WorkerResult stat(const QUrl &url) override;
     KIO::WorkerResult get(const QUrl &url) override;
 
+    // adf:/ only.
+    KIO::WorkerResult put(const QUrl &url, int permissions, KIO::JobFlags flags) override;
+    KIO::WorkerResult mkdir(const QUrl &url, int permissions) override;
+    KIO::WorkerResult del(const QUrl &url, bool isFile) override;
+    KIO::WorkerResult rename(const QUrl &src, const QUrl &dest, KIO::JobFlags flags) override;
+
 private:
     struct Location {
         QString archivePath;
         QString innerPath;
     };
 
+    KIO::WorkerResult splitUrl(const QUrl &url, Location &location) const;
     KIO::WorkerResult locate(const QUrl &url, Location &location, int &node);
+    // For changes: loads the disk; node is the existing entry or -1, parent must be a folder.
+    KIO::WorkerResult locateForChange(const QUrl &url, Location &location, int &node);
+    KIO::WorkerResult checkName(const QString &innerPath) const;
+    KIO::WorkerResult runXdftool(const QString &disk, const QList<QStringList> &commands);
     KIO::WorkerResult load(const QString &archivePath);
     KIO::WorkerResult readTree(const QString &archivePath, const QByteArray &options);
+    KIO::WorkerResult readDiskTree(const QString &diskPath);
+    KIO::WorkerResult getFromDisk(const Node &node);
     int find(const QString &innerPath) const;
     int addPath(const QStringList &parts);
     KIO::UDSEntry udsEntry(const Node &node, const QString &name) const;
@@ -151,6 +178,8 @@ private:
     qint64 m_size = -1;
     QByteArray m_options; // charset options the cached tree was read with
     std::vector<Node> m_nodes; // m_nodes[0] is the archive root
+    std::unique_ptr<AmigaDisk> m_disk; // set when the cached tree is an Amiga disk
+    bool m_writable = false; // serving adf:/
 };
 
 KIO::WorkerResult LibArchiveWorker::load(const QString &archivePath)
@@ -160,6 +189,17 @@ KIO::WorkerResult LibArchiveWorker::load(const QString &archivePath)
         return KIO::WorkerResult::pass();
     }
     m_path.clear();
+    m_disk.reset();
+
+    if (AmigaDisk::isDiskImage(archivePath)) {
+        const KIO::WorkerResult result = readDiskTree(archivePath);
+        if (result.success()) {
+            m_path = archivePath;
+            m_mtime = info.lastModified();
+            m_size = info.size();
+        }
+        return result;
+    }
 
     KIO::WorkerResult result = KIO::WorkerResult::pass();
     for (const QByteArray &options : charsetOptions(archivePath)) {
@@ -245,6 +285,66 @@ KIO::WorkerResult LibArchiveWorker::readTree(const QString &archivePath, const Q
     return KIO::WorkerResult::pass();
 }
 
+KIO::WorkerResult LibArchiveWorker::readDiskTree(const QString &diskPath)
+{
+    m_nodes.clear();
+    auto disk = std::make_unique<AmigaDisk>();
+    QString error;
+    if (!disk->load(diskPath, &error)) {
+        return KIO::WorkerResult::fail(KIO::ERR_CANNOT_READ, diskPath + u": "_s + error);
+    }
+
+    Node root;
+    root.mtime = disk->volumeTime();
+    root.permissions = 0755;
+    m_nodes.push_back(root);
+
+    for (const AmigaDisk::Entry &entry : disk->entries()) {
+        Node &node = m_nodes[addPath(entry.path)];
+        switch (entry.type) {
+        case AmigaDisk::Type::Directory:
+            node.type = S_IFDIR;
+            break;
+        case AmigaDisk::Type::SoftLink:
+            node.type = S_IFLNK;
+            node.symlinkTarget = entry.linkTarget;
+            break;
+        case AmigaDisk::Type::File:
+            node.type = S_IFREG;
+            node.size = entry.size;
+            break;
+        }
+        node.permissions = entry.permissions;
+        node.mtime = entry.mtime;
+        node.comment = entry.comment;
+        node.headerIndex = int(entry.headerBlock);
+    }
+    m_disk = std::move(disk);
+    return KIO::WorkerResult::pass();
+}
+
+KIO::WorkerResult LibArchiveWorker::getFromDisk(const Node &node)
+{
+    totalSize(node.size);
+    KIO::filesize_t processed = 0;
+    bool killed = false;
+    QString error;
+    const bool ok = m_disk->readFile(quint32(node.headerIndex), [&](QByteArrayView chunk) {
+        data(chunk.toByteArray());
+        processed += chunk.size();
+        processedSize(processed);
+        killed = wasKilled();
+        return !killed;
+    }, &error);
+    if (!ok) {
+        return KIO::WorkerResult::fail(KIO::ERR_CANNOT_READ, error);
+    }
+    if (!killed) {
+        data(QByteArray());
+    }
+    return KIO::WorkerResult::pass();
+}
+
 int LibArchiveWorker::addPath(const QStringList &parts)
 {
     int current = 0;
@@ -270,8 +370,15 @@ int LibArchiveWorker::find(const QString &innerPath) const
 {
     int current = 0;
     for (const QString &part : components(innerPath)) {
-        const auto it = m_nodes[current].children.find(part);
-        if (it == m_nodes[current].children.end()) {
+        const auto &children = m_nodes[current].children;
+        auto it = children.find(part);
+        if (it == children.end() && m_disk) {
+            // AmigaDOS names are case-insensitive: S/Startup-Sequence is s/startup-sequence.
+            it = std::find_if(children.begin(), children.end(), [&part](const auto &child) {
+                return child.first.compare(part, Qt::CaseInsensitive) == 0;
+            });
+        }
+        if (it == children.end()) {
             return -1;
         }
         current = it->second;
@@ -279,7 +386,7 @@ int LibArchiveWorker::find(const QString &innerPath) const
     return current;
 }
 
-KIO::WorkerResult LibArchiveWorker::locate(const QUrl &url, Location &location, int &node)
+KIO::WorkerResult LibArchiveWorker::splitUrl(const QUrl &url, Location &location) const
 {
     // Walk the path from the root until it reaches a file: that's the archive.
     const QString path = url.path(QUrl::FullyDecoded);
@@ -301,7 +408,14 @@ KIO::WorkerResult LibArchiveWorker::locate(const QUrl &url, Location &location, 
     }
     location.archivePath = prefix;
     location.innerPath = parts.mid(i + 1).join(u'/');
+    return KIO::WorkerResult::pass();
+}
 
+KIO::WorkerResult LibArchiveWorker::locate(const QUrl &url, Location &location, int &node)
+{
+    if (const KIO::WorkerResult split = splitUrl(url, location); !split.success()) {
+        return split;
+    }
     const KIO::WorkerResult loaded = load(location.archivePath);
     if (!loaded.success()) {
         return loaded;
@@ -324,6 +438,9 @@ KIO::UDSEntry LibArchiveWorker::udsEntry(const Node &node, const QString &name) 
     entry.fastInsert(KIO::UDSEntry::UDS_ACCESS, node.permissions ? node.permissions : (dir ? 0755 : 0644));
     if (!node.symlinkTarget.isEmpty()) {
         entry.fastInsert(KIO::UDSEntry::UDS_LINK_DEST, node.symlinkTarget);
+    }
+    if (!node.comment.isEmpty()) {
+        entry.fastInsert(KIO::UDSEntry::UDS_COMMENT, node.comment);
     }
     return entry;
 }
@@ -385,6 +502,11 @@ KIO::WorkerResult LibArchiveWorker::get(const QUrl &url)
             node = &m_nodes[target];
         }
     }
+    if (m_disk) {
+        const QMimeType mime = QMimeDatabase().mimeTypeForFile(url.fileName(), QMimeDatabase::MatchExtension);
+        mimeType(mime.name());
+        return getFromDisk(*node);
+    }
     const int wanted = node->headerIndex;
     const qint64 size = node->size;
 
@@ -431,6 +553,214 @@ KIO::WorkerResult LibArchiveWorker::get(const QUrl &url)
     return KIO::WorkerResult::pass();
 }
 
+KIO::WorkerResult LibArchiveWorker::locateForChange(const QUrl &url, Location &location, int &node)
+{
+    if (!m_writable) {
+        return KIO::WorkerResult::fail(KIO::ERR_UNSUPPORTED_ACTION, url.toDisplayString());
+    }
+    if (const KIO::WorkerResult split = splitUrl(url, location); !split.success()) {
+        return split;
+    }
+    if (location.innerPath.isEmpty()) {
+        return KIO::WorkerResult::fail(KIO::ERR_ACCESS_DENIED, url.toDisplayString());
+    }
+    if (const KIO::WorkerResult loaded = load(location.archivePath); !loaded.success()) {
+        return loaded;
+    }
+    if (!m_disk) {
+        return KIO::WorkerResult::fail(KIO::ERR_UNSUPPORTED_ACTION, url.toDisplayString());
+    }
+    const int slash = location.innerPath.lastIndexOf(u'/');
+    const int parent = find(slash < 0 ? QString() : location.innerPath.left(slash));
+    if (parent < 0) {
+        return KIO::WorkerResult::fail(KIO::ERR_DOES_NOT_EXIST, url.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toDisplayString());
+    }
+    if (m_nodes[parent].type != S_IFDIR) {
+        return KIO::WorkerResult::fail(KIO::ERR_IS_FILE, url.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toDisplayString());
+    }
+    node = find(location.innerPath);
+    return KIO::WorkerResult::pass();
+}
+
+KIO::WorkerResult LibArchiveWorker::checkName(const QString &innerPath) const
+{
+    const QString name = innerPath.section(u'/', -1);
+    const int maxLength = m_disk && m_disk->hasLongNames() ? 107 : 30;
+    if (name.contains(u':')) {
+        return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED, u"Amiga file names can't contain “:”: %1"_s.arg(name));
+    }
+    if (name.size() > maxLength) {
+        return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED,
+                                       u"Names on this disk can be at most %1 characters long: %2"_s.arg(maxLength).arg(name));
+    }
+    for (const QChar c : name) {
+        if (c.unicode() > 0xff || c.unicode() < 0x20) {
+            return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED,
+                                           u"Amiga file names can only use Latin-1 characters: %1"_s.arg(name));
+        }
+    }
+    return KIO::WorkerResult::pass();
+}
+
+KIO::WorkerResult LibArchiveWorker::runXdftool(const QString &disk, const QList<QStringList> &commands)
+{
+    if (!AmigaSettings::writingAllowed()) {
+        return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED,
+                                       u"Changing Amiga disk images is turned off. You can turn it on in Settings → Configure KorinaFM."_s);
+    }
+    const QString tool = AmigaSettings::xdftool();
+    if (tool.isEmpty()) {
+        return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED,
+                                       u"Changing Amiga disk images needs xdftool from amitools. Install it (for example "
+                                       "“pip install amitools” in a Python venv) and set its path in Settings → Configure KorinaFM."_s);
+    }
+
+    // Workers run in parallel: never let two xdftool runs write the same image at once.
+    const QByteArray key = QCryptographicHash::hash(QFile::encodeName(disk), QCryptographicHash::Sha1).toHex();
+    QLockFile lock(QDir::tempPath() + u"/korinafm-adf-"_s + QString::fromLatin1(key) + u".lock"_s);
+    if (!lock.tryLock(60 * 1000)) {
+        return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED, u"%1 is busy with another change."_s.arg(disk));
+    }
+
+    // Commands are joined by a separator no file name will equal.
+    const QString separator = u"+korinafm+"_s;
+    QStringList arguments{u"-s"_s, separator, disk};
+    for (const QStringList &command : commands) {
+        if (arguments.size() > 3) {
+            arguments << separator;
+        }
+        arguments << command;
+    }
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(tool, arguments);
+    const bool finished = process.waitForFinished(5 * 60 * 1000);
+    m_path.clear(); // the image changed (or might have): read it again next time
+    if (!finished || process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        QString output = QString::fromUtf8(process.readAll()).trimmed();
+        if (output.isEmpty()) {
+            output = process.errorString();
+        }
+        // The last lines carry the reason, e.g. "FSError: Disk full".
+        const QStringList lines = output.split(u'\n', Qt::SkipEmptyParts);
+        const QString reason = lines.mid(qMax(0, lines.size() - 2)).join(u'\n');
+        const bool full = reason.contains(u"No Free Blocks"_s, Qt::CaseInsensitive) || reason.contains(u"full"_s, Qt::CaseInsensitive);
+        return KIO::WorkerResult::fail(full ? KIO::ERR_DISK_FULL : KIO::ERR_WORKER_DEFINED,
+                                       full ? disk : u"xdftool could not change %1:\n%2"_s.arg(disk, reason));
+    }
+    return KIO::WorkerResult::pass();
+}
+
+KIO::WorkerResult LibArchiveWorker::put(const QUrl &url, int, KIO::JobFlags flags)
+{
+    Location location;
+    int node = -1;
+    if (const KIO::WorkerResult result = locateForChange(url, location, node); !result.success()) {
+        return result;
+    }
+    if (const KIO::WorkerResult result = checkName(location.innerPath); !result.success()) {
+        return result;
+    }
+    if (node >= 0 && m_nodes[node].type == S_IFDIR) {
+        return KIO::WorkerResult::fail(KIO::ERR_DIR_ALREADY_EXIST, url.toDisplayString());
+    }
+    if (node >= 0 && !(flags & KIO::Overwrite)) {
+        return KIO::WorkerResult::fail(KIO::ERR_FILE_ALREADY_EXIST, url.toDisplayString());
+    }
+
+    // Collect the data in a temporary file named like the target, then write it in.
+    QTemporaryDir temp;
+    QFile file(temp.filePath(location.innerPath.section(u'/', -1)));
+    if (!temp.isValid() || !file.open(QIODevice::WriteOnly)) {
+        return KIO::WorkerResult::fail(KIO::ERR_CANNOT_WRITE, file.fileName());
+    }
+    int read = 0;
+    do {
+        dataReq();
+        QByteArray buffer;
+        read = readData(buffer);
+        if (read > 0 && file.write(buffer) != buffer.size()) {
+            return KIO::WorkerResult::fail(KIO::ERR_CANNOT_WRITE, file.fileName());
+        }
+    } while (read > 0);
+    file.close();
+    if (read < 0) {
+        return KIO::WorkerResult::fail(KIO::ERR_CANNOT_READ, url.toDisplayString());
+    }
+
+    QList<QStringList> commands;
+    if (node >= 0) {
+        commands.append({u"delete"_s, location.innerPath});
+    }
+    commands.append({u"write"_s, file.fileName(), location.innerPath});
+    return runXdftool(location.archivePath, commands);
+}
+
+KIO::WorkerResult LibArchiveWorker::mkdir(const QUrl &url, int)
+{
+    Location location;
+    int node = -1;
+    if (const KIO::WorkerResult result = locateForChange(url, location, node); !result.success()) {
+        return result;
+    }
+    if (node >= 0) {
+        return KIO::WorkerResult::fail(m_nodes[node].type == S_IFDIR ? KIO::ERR_DIR_ALREADY_EXIST : KIO::ERR_FILE_ALREADY_EXIST,
+                                       url.toDisplayString());
+    }
+    if (const KIO::WorkerResult result = checkName(location.innerPath); !result.success()) {
+        return result;
+    }
+    return runXdftool(location.archivePath, {{u"makedir"_s, location.innerPath}});
+}
+
+KIO::WorkerResult LibArchiveWorker::del(const QUrl &url, bool)
+{
+    Location location;
+    int node = -1;
+    if (const KIO::WorkerResult result = locateForChange(url, location, node); !result.success()) {
+        return result;
+    }
+    if (node < 0) {
+        return KIO::WorkerResult::fail(KIO::ERR_DOES_NOT_EXIST, url.toDisplayString());
+    }
+    return runXdftool(location.archivePath, {{u"delete"_s, location.innerPath}});
+}
+
+KIO::WorkerResult LibArchiveWorker::rename(const QUrl &src, const QUrl &dest, KIO::JobFlags flags)
+{
+    Location from;
+    Location to;
+    int fromNode = -1;
+    int toNode = -1;
+    if (const KIO::WorkerResult result = locateForChange(dest, to, toNode); !result.success()) {
+        return result;
+    }
+    if (const KIO::WorkerResult result = locateForChange(src, from, fromNode); !result.success()) {
+        return result;
+    }
+    if (from.archivePath != to.archivePath) {
+        // Between disks: KIO falls back to copy and delete.
+        return KIO::WorkerResult::fail(KIO::ERR_UNSUPPORTED_ACTION, src.toDisplayString());
+    }
+    if (fromNode < 0) {
+        return KIO::WorkerResult::fail(KIO::ERR_DOES_NOT_EXIST, src.toDisplayString());
+    }
+    if (const KIO::WorkerResult result = checkName(to.innerPath); !result.success()) {
+        return result;
+    }
+    QList<QStringList> commands;
+    // toNode == fromNode: a change of case only, which AmigaDOS sees as the same name.
+    if (toNode >= 0 && toNode != fromNode) {
+        if (!(flags & KIO::Overwrite)) {
+            return KIO::WorkerResult::fail(m_nodes[toNode].type == S_IFDIR ? KIO::ERR_DIR_ALREADY_EXIST : KIO::ERR_FILE_ALREADY_EXIST,
+                                           dest.toDisplayString());
+        }
+        commands.append({u"delete"_s, to.innerPath});
+    }
+    commands.append({u"rename"_s, from.innerPath, to.innerPath});
+    return runXdftool(from.archivePath, commands);
+}
+
 extern "C" Q_DECL_EXPORT int kdemain(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
@@ -439,7 +769,7 @@ extern "C" Q_DECL_EXPORT int kdemain(int argc, char **argv)
         fprintf(stderr, "Usage: kio_libarchive protocol domain-socket1 domain-socket2\n");
         return -1;
     }
-    LibArchiveWorker worker(argv[2], argv[3]);
+    LibArchiveWorker worker(argv[1], argv[2], argv[3]);
     worker.dispatchLoop();
     return 0;
 }

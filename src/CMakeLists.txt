@@ -3,6 +3,10 @@ add_executable(korinafm)
 target_sources(korinafm PRIVATE
     main.cpp
     archives.cpp archives.h
+    amigadisk.cpp amigadisk.h
+    amigasettings.cpp amigasettings.h
+    newdiskdialog.cpp newdiskdialog.h
+    settingsdialog.cpp settingsdialog.h
     mainwindow.cpp mainwindow.h
     pane.cpp pane.h
     dirview.cpp dirview.h

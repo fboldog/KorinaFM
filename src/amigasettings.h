@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QString>
+
+/*
+ * Settings for Amiga disk images, shared by the app and the libarchive/adf KIO worker.
+ *
+ * Disks are always read natively (amigadisk.cpp). Changing them, and creating new ones,
+ * goes through xdftool from amitools (https://github.com/cnvogelg/amitools), which the user
+ * installs themselves, system-wide or in a Python venv.
+ *
+ * The worker runs in its own process, so it reads korinafmrc on every call; changes in the
+ * settings dialog apply at once. KORINAFM_XDFTOOL and KORINAFM_ADF_WRITE override the file
+ * (for tests).
+ */
+namespace AmigaSettings
+{
+// What the user entered: an xdftool executable, or a venv (or other) folder containing
+// bin/xdftool. Empty means "look in PATH".
+QString xdftoolSetting();
+void setXdftoolSetting(const QString &pathOrFolder);
+
+// The xdftool to run for a setting: the file itself, <folder>/bin/xdftool or
+// <folder>/xdftool, or the one in PATH when setting is empty. Empty when none is found.
+QString resolveXdftool(const QString &setting);
+
+// resolveXdftool() for the current setting (and the environment override).
+QString xdftool();
+
+// Whether files on disk images may be changed (copy to, delete, rename, new folder).
+// Off by default: it writes into the user's disk images in place.
+bool writingAllowed();
+void setWritingAllowed(bool allowed);
+}

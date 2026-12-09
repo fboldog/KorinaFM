@@ -399,7 +399,7 @@ void Pane::openItem(const KFileItem &item, bool external)
             // KUrlNavigator re-checks zip:/tar:/... URLs against the file's registered type
             // and turns them back into file:/ when another package claims the extension.
             // libarchive:/ URLs are left alone, so use that instead.
-            if (url().isLocalFile() && protocol != Archives::LibArchiveProtocol) {
+            if (url().isLocalFile() && !Archives::isOwnProtocol(protocol)) {
                 archiveUrl.setScheme(Archives::LibArchiveProtocol);
                 setUrl(archiveUrl);
             }

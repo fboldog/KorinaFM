@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which files Enter browses as archives, and through which protocol.
 
+#include "amigadiskwriter.h"
 #include "amigalha.h"
 #include "archives.h"
 
@@ -121,6 +122,21 @@ void DetectionTest::detect_data()
                                                        {{"mimetype", "application/vnd.oasis.opendocument.text"}, {"content.xml", "<x/>"}})
                                        << QString();
 
+    // Amiga floppies, by content: AmigaDOS disks are browsed, others open in the emulator.
+    const QByteArray disk = AmigaDiskWriter().write({{"ReadMe", "hi\n"}}, true);
+    QTest::newRow("adf") << writeFile(u"disk.adf"_s, disk) << Archives::AmigaDiskProtocol;
+    QTest::newRow("adf with another name") << writeFile(u"Workbench_Disk"_s, disk) << Archives::AmigaDiskProtocol;
+    QTest::newRow("adz") << writeFile(u"disk.adz"_s, gzipped(disk)) << Archives::AmigaDiskProtocol;
+    QByteArray noRoot = disk;
+    noRoot.replace(880 * 512, 512, QByteArray(512, '\0'));
+    QTest::newRow("adf with a boot loader only") << writeFile(u"game.adf"_s, noRoot) << QString();
+    QTest::newRow("adf without file system") << writeFile(u"blank.adf"_s, QByteArray(880 * 1024, '\0')) << QString();
+    QByteArray longNames = disk;
+    longNames[3] = 7;
+    QTest::newRow("adf with long names (DOS7)") << writeFile(u"dos7.adf"_s, longNames) << Archives::AmigaDiskProtocol;
+    QByteArray unknownType = disk;
+    unknownType[3] = 8;
+    QTest::newRow("adf with an unknown DOS type") << writeFile(u"dos8.adf"_s, unknownType) << QString();
     QTest::newRow("text file") << writeFile(u"notes.txt"_s, "just text\n") << QString();
     QTest::newRow("random binary") << writeFile(u"blob.bin"_s, QByteArray(4096, '\x5a')) << QString();
     QTest::newRow("empty file") << writeFile(u"empty"_s, QByteArray()) << QString();
@@ -134,7 +150,7 @@ void DetectionTest::detect()
     QFETCH(QString, protocol);
     QVERIFY(!path.isEmpty());
     // KDE's zip/tar workers come from kio-extras; without it libarchive takes over.
-    if (!protocol.isEmpty() && protocol != Archives::LibArchiveProtocol && !KProtocolInfo::isKnownProtocol(protocol)) {
+    if (!protocol.isEmpty() && !Archives::isOwnProtocol(protocol) && !KProtocolInfo::isKnownProtocol(protocol)) {
         protocol = Archives::LibArchiveProtocol;
     }
     const QString mime = QMimeDatabase().mimeTypeForFile(path).name();

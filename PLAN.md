@@ -100,8 +100,18 @@ xar, tar with any compression). LHA entry names are read as Latin-1 (Amiga), exc
 tried. Documents that are zips inside (odt, docx, epub, jar) still
 open in their application; Shift+Enter always does. Tests: `tests/archivetest.cpp` (listing
 and reading through KIO) and `tests/detectiontest.cpp`; run with `ctest --test-dir build`.
-Not yet: archives inside archives, and Amiga disk images (.adf, .dms), which libarchive
-can't read.
+**Amiga disks:** floppy images (.adf, gzip-compressed .adz, DD and HD) with an AmigaDOS
+file system, DOS\0 to DOS\7 (OFS, FFS, international, dir cache, AmigaOS 3.2 long names),
+open as `adf:/` URLs. They are recognised by content and read natively by
+`src/amigadisk.cpp` in the same worker; names match case-insensitively as on the Amiga, and
+dates are local time as the Amiga keeps them. Disks without a file system (trackloader games
+and demos) still open in the emulator.
+Changing disks (copy in, delete, rename, new folder) and File → New Amiga Disk Image use
+`xdftool` from amitools, which the user installs (system-wide or in a Python venv) and can
+point to in Settings → Configure KorinaFM (`src/amigasettings.cpp`). Writing is off until
+the user turns it on there, as it changes images in place. Writes to one image are
+serialised with a lock file; KIO falls back to copy + delete for moves between disks.
+Not yet: archives inside archives (an .adf inside a .zip), hard disk images (.hdf), DMS.
 
 **Startup:** the F3 viewer is a plugin (`src/viewer/`, loaded by `src/viewerloader.cpp`), so
 KTextEditor and the ~20 libraries behind it (QML, spell checking, text-to-speech with an

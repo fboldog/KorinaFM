@@ -17,7 +17,14 @@ jobs:
             base-devel git cmake ninja extra-cmake-modules \
             qt6-base kio kxmlgui kconfig ki18n kiconthemes kcoreaddons \
             kjobwidgets kwidgetsaddons ktexteditor libarchive \
-            kio-extras dbus
+            kio-extras dbus python
+
+      - name: Install amitools (xdftool) in a venv
+        # Writing to Amiga disk images goes through xdftool; the tests point at the venv
+        # folder, the same way a user can in the settings.
+        run: |
+          python -m venv /opt/amitools
+          /opt/amitools/bin/pip install --quiet amitools
 
       - uses: actions/checkout@v4
 
@@ -32,6 +39,7 @@ jobs:
         # the tests that need it skip themselves.
         env:
           QT_QPA_PLATFORM: offscreen
+          KORINAFM_XDFTOOL: /opt/amitools
         run: dbus-run-session -- ctest --test-dir build --output-on-failure
 
   macos:

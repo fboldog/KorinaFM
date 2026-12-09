@@ -10,10 +10,16 @@
  * zip, tar, 7z and ar go to KDE's own archive worker (it can also write). Anything else is
  * recognised by letting libarchive read the first bytes of the file, so an LHA archive
  * is found whatever its name or registered type; those are listed by our libarchive:/ worker.
+ * Amiga floppy images (.adf, .adz) that hold an AmigaDOS file system are browsed through the
+ * same worker as adf:/ URLs, which can also be changed (see amigasettings.h).
  */
 namespace Archives
 {
 inline const QString LibArchiveProtocol = QStringLiteral("libarchive");
+inline const QString AmigaDiskProtocol = QStringLiteral("adf");
+
+// libarchive or adf: the protocols of our own worker, whose URLs are local file paths.
+bool isOwnProtocol(const QString &scheme);
 
 // The protocol to browse the local file at path, or an empty string when it should be
 // opened in an application instead (not an archive, or a document that is a zip inside).
@@ -25,7 +31,7 @@ bool libarchiveRecognizes(const QString &localPath);
 // True when url is the top of an archive, e.g. libarchive:/home/me/a.lha
 bool isArchiveRoot(const QUrl &url);
 
-// A libarchive:/ URL that doesn't lead into an archive file (e.g. after clicking a
+// A libarchive:/ or adf:/ URL that doesn't lead into an archive file (e.g. after clicking a
 // parent folder in the path bar) becomes the plain file:/ URL.
 QUrl normalized(const QUrl &url);
 }

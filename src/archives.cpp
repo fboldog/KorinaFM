@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "archives.h"
+#include "amigadisk.h"
 
 #include <KProtocolInfo>
 #include <KProtocolManager>
@@ -110,6 +111,11 @@ bool Archives::libarchiveRecognizes(const QString &localPath)
 
 QString Archives::protocolFor(const QString &localPath, const QString &mimeType)
 {
+    // Amiga floppies: checked first, by content, as their registered types vary
+    // (emulators claim .adf). Disks without an AmigaDOS file system open in the emulator.
+    if (AmigaDisk::isDiskImage(localPath)) {
+        return AmigaDiskProtocol;
+    }
     const QMimeDatabase db;
     const QMimeType mime = db.mimeTypeForName(mimeType);
     if (mime.isValid() && isDocument(mime)) {
@@ -126,12 +132,17 @@ QString Archives::protocolFor(const QString &localPath, const QString &mimeType)
     return libarchiveRecognizes(localPath) ? LibArchiveProtocol : QString();
 }
 
+bool Archives::isOwnProtocol(const QString &scheme)
+{
+    return scheme == LibArchiveProtocol || scheme == AmigaDiskProtocol;
+}
+
 bool Archives::isArchiveRoot(const QUrl &url)
 {
     if (url.isLocalFile()) {
         return false;
     }
-    if (url.scheme() != LibArchiveProtocol && KProtocolInfo::archiveMimetypes(url.scheme()).isEmpty()) {
+    if (!isOwnProtocol(url.scheme()) && KProtocolInfo::archiveMimetypes(url.scheme()).isEmpty()) {
         return false;
     }
     return QFileInfo(url.adjusted(QUrl::StripTrailingSlash).path()).isFile();
@@ -139,7 +150,7 @@ bool Archives::isArchiveRoot(const QUrl &url)
 
 QUrl Archives::normalized(const QUrl &url)
 {
-    if (url.scheme() != LibArchiveProtocol || !archiveFileIn(url.path()).isEmpty()) {
+    if (!isOwnProtocol(url.scheme()) || !archiveFileIn(url.path()).isEmpty()) {
         return url;
     }
     QUrl local = url;

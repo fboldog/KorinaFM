@@ -40,6 +40,8 @@ private:
     void moveFiles();
     void renameFiles();
     void createFolder();
+    void createDiskImage();
+    void showSettings();
     void trashFiles();
     void deleteFiles();
     void showProperties();
