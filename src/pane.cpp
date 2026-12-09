@@ -21,9 +21,11 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QHeaderView>
+#include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -34,6 +36,31 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+// KDE reads a .desktop file's icon only if it trusts the file (executable, owned by root,
+// or installed as an application); otherwise it refuses and logs a warning, which it does
+// on every repaint of the row, e.g. on hover. The same check, without the warning.
+bool isUntrustedDesktopFile(const KFileItem &item)
+{
+    if (!item.isLocalFile() || item.mimetype() != u"application/x-desktop"_s) {
+        return false;
+    }
+    const QString path = item.localPath();
+    const QFileInfo info(path);
+    if (info.isExecutable() || info.ownerId() == 0) {
+        return false;
+    }
+    QStringList trusted = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
+    for (const QString &dir : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
+        trusted << dir + u"/kservices6"_s << dir + u"/kservicetypes6"_s;
+    }
+    for (const QString &dir : std::as_const(trusted)) {
+        if (path.startsWith(dir + u'/')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 class ProxyModel : public KDirSortFilterProxyModel
 {
 public:
@@ -45,6 +72,12 @@ public:
             const KDirModel *model = static_cast<const KDirModel *>(sourceModel());
             if (model->itemForIndex(mapToSource(index)).isDir()) {
                 return QString();
+            }
+        }
+        if (role == Qt::DecorationRole && index.column() == KDirModel::Name) {
+            const KDirModel *model = static_cast<const KDirModel *>(sourceModel());
+            if (const KFileItem item = model->itemForIndex(mapToSource(index)); isUntrustedDesktopFile(item)) {
+                return QIcon::fromTheme(u"application-x-desktop"_s);
             }
         }
         return KDirSortFilterProxyModel::data(index, role);
