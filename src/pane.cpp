@@ -28,6 +28,7 @@
 #include <QVBoxLayout>
 
 #include <functional>
+#include <utility>
 
 using namespace Qt::StringLiterals;
 
@@ -196,7 +197,11 @@ Pane::Pane(KFilePlacesModel *places, QWidget *parent)
         Q_EMIT urlChanged(url);
     });
     connect(m_navigator, &KUrlNavigator::activated, this, [this] {
-        Q_EMIT activated(this);
+        // The navigator also reports activation when its location is set from code, e.g.
+        // when the other pane opens a folder here; only the user's own click counts.
+        if (!m_settingUrl) {
+            Q_EMIT activated(this);
+        }
     });
     connect(m_navigator, &KUrlNavigator::urlsDropped, this, [](const QUrl &destination, QDropEvent *event) {
         KIO::drop(event, destination);
@@ -277,7 +282,10 @@ void Pane::setUrl(const QUrl &url, const QUrl &selectUrl)
         applyPendingSelection();
         return;
     }
+    const bool wasSetting = std::exchange(m_settingUrl, true);
     m_navigator->setLocationUrl(url);
+    m_navigator->setActive(m_active); // it marks itself active, too
+    m_settingUrl = wasSetting;
 }
 
 void Pane::selectUrlWhenListed(const QUrl &url)
@@ -472,12 +480,14 @@ void Pane::stepInto(const KFileItem &item)
         setUrl(item.targetUrl());
         return;
     }
-    if (!item.targetUrl().isLocalFile()) {
-        return;
+    const QUrl target = item.targetUrl();
+    if (target.isLocalFile()) {
+        if (const QString protocol = Archives::browseProtocolFor(target.toLocalFile(), item.mimetype()); !protocol.isEmpty()) {
+            browseArchive(target, protocol);
+            return;
+        }
     }
-    if (const QString protocol = Archives::browseProtocolFor(item.targetUrl().toLocalFile(), item.mimetype()); !protocol.isEmpty()) {
-        browseArchive(item.targetUrl(), protocol);
-    }
+    setUrl(target.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash), target);
 }
 
 void Pane::browseArchive(const QUrl &localUrl, const QString &protocol)

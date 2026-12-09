@@ -38,6 +38,9 @@ public:
     // Browses the current item even when Enter would open it in a program: a disk image,
     // a docx or other document built on an archive. Folders are entered as usual.
     void stepIntoCurrent();
+    // Shows item here as Ctrl+Down would: a folder, archive, disk image or document is
+    // browsed; another file is shown in its folder with the cursor on it.
+    void stepInto(const KFileItem &item);
 
     void setActive(bool active);
     bool isActive() const;
@@ -69,7 +72,6 @@ private:
     void openUrlInModel(const QUrl &url);
     void openIndex(const QModelIndex &index, bool external);
     void openItem(const KFileItem &item, bool external);
-    void stepInto(const KFileItem &item);
     void browseArchive(const QUrl &localUrl, const QString &protocol);
     void setFilter(const QString &filter);
     void applyPendingSelection();
@@ -87,4 +89,5 @@ private:
     QString m_filter;
     QUrl m_pendingSelect;
     bool m_active = false;
+    bool m_settingUrl = false; // in setUrl: the navigator's activation is not the user's
 };

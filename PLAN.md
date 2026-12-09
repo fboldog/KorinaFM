@@ -63,6 +63,7 @@ korinafmui.rc           XmlGui menus / toolbar
 | ↑ / ↓, PgUp/Dn, Home/End | Move cursor                    |
 | Enter          | Open folder / open file with default app |
 | Ctrl+↓         | Step into an archive, disk image or document (docx…) |
+| Ctrl+← / Ctrl+→ | Open the folder, archive or disk under the cursor in the left / right pane |
 | Backspace      | Go to parent folder                      |
 | Alt+← / Alt+→  | Back / forward history                   |
 | Space / Insert | Toggle selection of the current item     |

@@ -57,6 +57,10 @@ private:
     void goHome();
     void editLocation();
     void stepInto();
+    // Ctrl+Left / Ctrl+Right: shows the item under the cursor in that pane.
+    void openInPane(Pane *target);
+    void openInLeftPane();
+    void openInRightPane();
     void showCommandPalette();
     void showPlaces();
     void restoreFocusAfterPopup();

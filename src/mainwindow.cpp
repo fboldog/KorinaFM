@@ -135,6 +135,8 @@ void MainWindow::setupActions()
     createAction(u"go_forward"_s, i18n("Forward"), u"go-next"_s, {QKeySequence(Qt::ALT | Qt::Key_Right), QKeySequence(Qt::Key_Forward)}, &MainWindow::goForward);
     createAction(u"go_home"_s, i18n("Home"), u"go-home"_s, {QKeySequence(Qt::ALT | Qt::Key_Home)}, &MainWindow::goHome);
     createAction(u"go_into"_s, i18n("Step Into"), u"go-down"_s, {QKeySequence(Qt::CTRL | Qt::Key_Down)}, &MainWindow::stepInto);
+    createAction(u"open_in_left"_s, i18n("Open in Left Pane"), u"view-left-new"_s, {QKeySequence(Qt::CTRL | Qt::Key_Left)}, &MainWindow::openInLeftPane);
+    createAction(u"open_in_right"_s, i18n("Open in Right Pane"), u"view-right-new"_s, {QKeySequence(Qt::CTRL | Qt::Key_Right)}, &MainWindow::openInRightPane);
     createAction(u"edit_location"_s, i18n("Edit Location"), u"edit-entry"_s, {QKeySequence(Qt::CTRL | Qt::Key_L)}, &MainWindow::editLocation);
     createAction(u"places_list"_s, i18n("Go to Place…"), u"bookmarks"_s, {QKeySequence(Qt::CTRL | Qt::Key_B)}, &MainWindow::showPlaces);
     createAction(u"add_place"_s, i18n("Add Folder to Places"), u"bookmark-new"_s, {QKeySequence(Qt::CTRL | Qt::Key_D)}, &MainWindow::addPlace);
@@ -387,6 +389,28 @@ void MainWindow::goHome()
 void MainWindow::stepInto()
 {
     activePane()->stepIntoCurrent();
+}
+
+void MainWindow::openInPane(Pane *target)
+{
+    // As in Total Commander: the folder, archive or disk under the cursor opens in the
+    // left or right pane; the cursor stays where it is. With no item, the folder shown.
+    const KFileItem item = activePane()->currentItem();
+    if (item.isNull()) {
+        target->setUrl(activePane()->url());
+    } else {
+        target->stepInto(item);
+    }
+}
+
+void MainWindow::openInLeftPane()
+{
+    openInPane(m_left);
+}
+
+void MainWindow::openInRightPane()
+{
+    openInPane(m_right);
 }
 
 void MainWindow::editLocation()
