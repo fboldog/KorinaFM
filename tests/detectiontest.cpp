@@ -36,6 +36,7 @@ private:
     QString writeArchive(const QString &name, const char *format, const char *filter, const QList<std::pair<QByteArray, QByteArray>> &files);
     QString writeFile(const QString &name, const QByteArray &content);
     QString protocolOf(const QString &path) const;
+    QString browseProtocolOf(const QString &path) const;
 
     QTemporaryDir m_dir;
     QString m_lha; // an LHA archive made by the lha tool, if installed
@@ -101,60 +102,74 @@ QString DetectionTest::protocolOf(const QString &path) const
     return Archives::protocolFor(path, QMimeDatabase().mimeTypeForFile(path).name());
 }
 
+QString DetectionTest::browseProtocolOf(const QString &path) const
+{
+    return Archives::browseProtocolFor(path, QMimeDatabase().mimeTypeForFile(path).name());
+}
+
 void DetectionTest::detect_data()
 {
     QTest::addColumn<QString>("path");
-    QTest::addColumn<QString>("protocol");
+    QTest::addColumn<QString>("protocol"); // Enter
+    QTest::addColumn<QString>("stepInto"); // Ctrl+Down
 
     const QList<std::pair<QByteArray, QByteArray>> files{{"a.txt", "aaa\n"}, {"dir/b.txt", "bbb\n"}};
-    QTest::newRow("zip -> KDE zip") << writeArchive(u"a.zip"_s, "zip", nullptr, files) << u"zip"_s;
-    QTest::newRow("tar.gz -> KDE tar") << writeArchive(u"a.tar.gz"_s, "pax", "gzip", files) << u"tar"_s;
-    QTest::newRow("iso -> libarchive") << writeArchive(u"a.iso"_s, "iso9660", nullptr, files) << Archives::LibArchiveProtocol;
-    QTest::newRow("cpio -> libarchive") << writeArchive(u"a.cpio"_s, "cpio", nullptr, files) << Archives::LibArchiveProtocol;
+    QTest::newRow("zip -> KDE zip") << writeArchive(u"a.zip"_s, "zip", nullptr, files) << u"zip"_s << u"zip"_s;
+    QTest::newRow("tar.gz -> KDE tar") << writeArchive(u"a.tar.gz"_s, "pax", "gzip", files) << u"tar"_s << u"tar"_s;
+    QTest::newRow("iso -> libarchive") << writeArchive(u"a.iso"_s, "iso9660", nullptr, files) << Archives::LibArchiveProtocol << Archives::LibArchiveProtocol;
+    QTest::newRow("cpio -> libarchive") << writeArchive(u"a.cpio"_s, "cpio", nullptr, files) << Archives::LibArchiveProtocol << Archives::LibArchiveProtocol;
     // Qt recognises zip content by its magic bytes, so KDE's zip worker takes it.
-    QTest::newRow("zip without extension -> KDE zip") << writeArchive(u"zipnoext"_s, "zip", nullptr, files) << u"zip"_s;
-    QTest::newRow("cpio without extension -> libarchive") << writeArchive(u"cpionoext"_s, "cpio", nullptr, files) << Archives::LibArchiveProtocol;
+    QTest::newRow("zip without extension -> KDE zip") << writeArchive(u"zipnoext"_s, "zip", nullptr, files) << u"zip"_s << u"zip"_s;
+    QTest::newRow("cpio without extension -> libarchive") << writeArchive(u"cpionoext"_s, "cpio", nullptr, files) << Archives::LibArchiveProtocol << Archives::LibArchiveProtocol;
 
-    // An OpenDocument file is a zip inside, but Enter should open it in its application.
+    // An OpenDocument file is a zip inside: Enter opens it in its application, Ctrl+Down
+    // browses the zip.
     QTest::newRow("odt is a document") << writeArchive(u"letter.odt"_s,
                                                        "zip",
                                                        nullptr,
                                                        {{"mimetype", "application/vnd.oasis.opendocument.text"}, {"content.xml", "<x/>"}})
-                                       << QString();
+                                        << QString() << u"zip"_s;
 
-    // Amiga floppies, by content: AmigaDOS disks are browsed, others open in the emulator.
+    // Amiga floppies, by content: Enter opens them in the emulator; AmigaDOS disks can be
+    // stepped into.
     const QByteArray disk = AmigaDiskWriter().write({{"ReadMe", "hi\n"}}, true);
-    QTest::newRow("adf") << writeFile(u"disk.adf"_s, disk) << Archives::AmigaDiskProtocol;
-    QTest::newRow("adf with another name") << writeFile(u"Workbench_Disk"_s, disk) << Archives::AmigaDiskProtocol;
-    QTest::newRow("adz") << writeFile(u"disk.adz"_s, gzipped(disk)) << Archives::AmigaDiskProtocol;
+    QTest::newRow("adf") << writeFile(u"disk.adf"_s, disk) << QString() << Archives::AmigaDiskProtocol;
+    QTest::newRow("adf with another name") << writeFile(u"Workbench_Disk"_s, disk) << QString() << Archives::AmigaDiskProtocol;
+    QTest::newRow("adz") << writeFile(u"disk.adz"_s, gzipped(disk)) << QString() << Archives::AmigaDiskProtocol;
     QByteArray noRoot = disk;
     noRoot.replace(880 * 512, 512, QByteArray(512, '\0'));
-    QTest::newRow("adf with a boot loader only") << writeFile(u"game.adf"_s, noRoot) << QString();
-    QTest::newRow("adf without file system") << writeFile(u"blank.adf"_s, QByteArray(880 * 1024, '\0')) << QString();
+    QTest::newRow("adf with a boot loader only") << writeFile(u"game.adf"_s, noRoot) << QString() << QString();
+    QTest::newRow("adf without file system") << writeFile(u"blank.adf"_s, QByteArray(880 * 1024, '\0')) << QString() << QString();
     QByteArray longNames = disk;
     longNames[3] = 7;
-    QTest::newRow("adf with long names (DOS7)") << writeFile(u"dos7.adf"_s, longNames) << Archives::AmigaDiskProtocol;
+    QTest::newRow("adf with long names (DOS7)") << writeFile(u"dos7.adf"_s, longNames) << QString() << Archives::AmigaDiskProtocol;
     QByteArray unknownType = disk;
     unknownType[3] = 8;
-    QTest::newRow("adf with an unknown DOS type") << writeFile(u"dos8.adf"_s, unknownType) << QString();
-    QTest::newRow("text file") << writeFile(u"notes.txt"_s, "just text\n") << QString();
-    QTest::newRow("random binary") << writeFile(u"blob.bin"_s, QByteArray(4096, '\x5a')) << QString();
-    QTest::newRow("empty file") << writeFile(u"empty"_s, QByteArray()) << QString();
+    QTest::newRow("adf with an unknown DOS type") << writeFile(u"dos8.adf"_s, unknownType) << QString() << QString();
+    QTest::newRow("text file") << writeFile(u"notes.txt"_s, "just text\n") << QString() << QString();
+    QTest::newRow("random binary") << writeFile(u"blob.bin"_s, QByteArray(4096, '\x5a')) << QString() << QString();
+    QTest::newRow("empty file") << writeFile(u"empty"_s, QByteArray()) << QString() << QString();
     // A lone gzip'ed file is not an archive of files.
-    QTest::newRow("plain gzip") << writeArchive(u"single.gz"_s, "raw", "gzip", {{"data", "hello"}}) << QString();
+    QTest::newRow("plain gzip") << writeArchive(u"single.gz"_s, "raw", "gzip", {{"data", "hello"}}) << QString() << QString();
 }
 
 void DetectionTest::detect()
 {
     QFETCH(QString, path);
     QFETCH(QString, protocol);
+    QFETCH(QString, stepInto);
     QVERIFY(!path.isEmpty());
     // KDE's zip/tar workers come from kio-extras; without it libarchive takes over.
-    if (!protocol.isEmpty() && !Archives::isOwnProtocol(protocol) && !KProtocolInfo::isKnownProtocol(protocol)) {
-        protocol = Archives::LibArchiveProtocol;
+    for (QString *expected : {&protocol, &stepInto}) {
+        if (!expected->isEmpty() && !Archives::isOwnProtocol(*expected) && !KProtocolInfo::isKnownProtocol(*expected)) {
+            *expected = Archives::LibArchiveProtocol;
+        }
     }
     const QString mime = QMimeDatabase().mimeTypeForFile(path).name();
-    QVERIFY2(protocolOf(path) == protocol, qPrintable(u"%1 (type %2): got \"%3\", expected \"%4\""_s.arg(path, mime, protocolOf(path), protocol)));
+    QVERIFY2(protocolOf(path) == protocol,
+             qPrintable(u"Enter on %1 (type %2): got \"%3\", expected \"%4\""_s.arg(path, mime, protocolOf(path), protocol)));
+    QVERIFY2(browseProtocolOf(path) == stepInto,
+             qPrintable(u"Ctrl+Down on %1 (type %2): got \"%3\", expected \"%4\""_s.arg(path, mime, browseProtocolOf(path), stepInto)));
 }
 
 void DetectionTest::lhaWithAnyName_data()

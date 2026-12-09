@@ -62,6 +62,7 @@ korinafmui.rc           XmlGui menus / toolbar
 | Tab            | Switch active pane                       |
 | ↑ / ↓, PgUp/Dn, Home/End | Move cursor                    |
 | Enter          | Open folder / open file with default app |
+| Ctrl+↓         | Step into an archive, disk image or document (docx…) |
 | Backspace      | Go to parent folder                      |
 | Alt+← / Alt+→  | Back / forward history                   |
 | Space / Insert | Toggle selection of the current item     |
@@ -97,15 +98,18 @@ type (Amiberry claims `*.lha` as "WHDLoad Amiga Package"). Those are listed by o
 read-only `libarchive:/` worker in `src/kioworker/` (lha/lzh, rar, iso, cab, cpio, deb, rpm,
 xar, tar with any compression). LHA entry names are read as Latin-1 (Amiga), except in
 `.lzh` files, which keep libarchive's Shift-JIS default; if a read fails, the other charset is
-tried. Documents that are zips inside (odt, docx, epub, jar) still
-open in their application; Shift+Enter always does. Tests: `tests/archivetest.cpp` (listing
+tried. As in Total Commander, Enter only browses plain archives: documents that are zips
+inside (odt, docx, epub, jar) and Amiga disk images open in their application, and Ctrl+↓
+(Go → Step Into, `Archives::browseProtocolFor`) browses them instead. Shift+Enter always
+opens in the application. A file path typed in the path bar is browsed if it can be;
+another file is shown in its folder with the cursor on it. Tests: `tests/archivetest.cpp` (listing
 and reading through KIO) and `tests/detectiontest.cpp`; run with `ctest --test-dir build`.
 **Amiga disks:** floppy images (.adf, gzip-compressed .adz, DD and HD) with an AmigaDOS
 file system, DOS\0 to DOS\7 (OFS, FFS, international, dir cache, AmigaOS 3.2 long names),
-open as `adf:/` URLs. They are recognised by content and read natively by
+open as `adf:/` URLs with Ctrl+↓ (Enter starts the emulator). They are recognised by content and read natively by
 `src/amigadisk.cpp` in the same worker; names match case-insensitively as on the Amiga, and
 dates are local time as the Amiga keeps them. Disks without a file system (trackloader games
-and demos) still open in the emulator.
+and demos) can't be stepped into.
 Changing disks (copy in, delete, rename, new folder) and File → New Amiga Disk Image use
 `xdftool` from amitools, which the user installs (system-wide or in a Python venv) and can
 point to in Settings → Configure KorinaFM (`src/amigasettings.cpp`). Writing is off until

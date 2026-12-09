@@ -134,6 +134,7 @@ void MainWindow::setupActions()
     createAction(u"go_back"_s, i18n("Back"), u"go-previous"_s, {QKeySequence(Qt::ALT | Qt::Key_Left), QKeySequence(Qt::Key_Back)}, &MainWindow::goBack);
     createAction(u"go_forward"_s, i18n("Forward"), u"go-next"_s, {QKeySequence(Qt::ALT | Qt::Key_Right), QKeySequence(Qt::Key_Forward)}, &MainWindow::goForward);
     createAction(u"go_home"_s, i18n("Home"), u"go-home"_s, {QKeySequence(Qt::ALT | Qt::Key_Home)}, &MainWindow::goHome);
+    createAction(u"go_into"_s, i18n("Step Into"), u"go-down"_s, {QKeySequence(Qt::CTRL | Qt::Key_Down)}, &MainWindow::stepInto);
     createAction(u"edit_location"_s, i18n("Edit Location"), u"edit-entry"_s, {QKeySequence(Qt::CTRL | Qt::Key_L)}, &MainWindow::editLocation);
     createAction(u"places_list"_s, i18n("Go to Place…"), u"bookmarks"_s, {QKeySequence(Qt::CTRL | Qt::Key_B)}, &MainWindow::showPlaces);
     createAction(u"add_place"_s, i18n("Add Folder to Places"), u"bookmark-new"_s, {QKeySequence(Qt::CTRL | Qt::Key_D)}, &MainWindow::addPlace);
@@ -381,6 +382,11 @@ void MainWindow::goForward()
 void MainWindow::goHome()
 {
     activePane()->goHome();
+}
+
+void MainWindow::stepInto()
+{
+    activePane()->stepIntoCurrent();
 }
 
 void MainWindow::editLocation()

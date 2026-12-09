@@ -56,6 +56,7 @@ private:
     void goForward();
     void goHome();
     void editLocation();
+    void stepInto();
     void showCommandPalette();
     void showPlaces();
     void restoreFocusAfterPopup();

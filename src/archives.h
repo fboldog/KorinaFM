@@ -21,9 +21,14 @@ inline const QString AmigaDiskProtocol = QStringLiteral("adf");
 // libarchive or adf: the protocols of our own worker, whose URLs are local file paths.
 bool isOwnProtocol(const QString &scheme);
 
-// The protocol to browse the local file at path, or an empty string when it should be
-// opened in an application instead (not an archive, or a document that is a zip inside).
+// The protocol Enter browses the local file at path with: plain archives only. An empty
+// string means Enter opens it in an application (not an archive, a document that is a
+// zip inside, an Amiga disk image).
 QString protocolFor(const QString &localPath, const QString &mimeType);
+
+// The protocol to browse the file with when asked to step into it (Ctrl+Down, a typed
+// path): anything that can be listed, documents and disk images included.
+QString browseProtocolFor(const QString &localPath, const QString &mimeType);
 
 // True when libarchive can read the file as an archive (reads only the first bytes).
 bool libarchiveRecognizes(const QString &localPath);

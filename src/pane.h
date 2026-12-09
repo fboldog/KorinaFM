@@ -35,6 +35,9 @@ public:
     void goHome();
     void reload();
     void editLocation();
+    // Browses the current item even when Enter would open it in a program: a disk image,
+    // a docx or other document built on an archive. Folders are entered as usual.
+    void stepIntoCurrent();
 
     void setActive(bool active);
     bool isActive() const;
@@ -66,6 +69,8 @@ private:
     void openUrlInModel(const QUrl &url);
     void openIndex(const QModelIndex &index, bool external);
     void openItem(const KFileItem &item, bool external);
+    void stepInto(const KFileItem &item);
+    void browseArchive(const QUrl &localUrl, const QString &protocol);
     void setFilter(const QString &filter);
     void applyPendingSelection();
     void ensureCursor();

@@ -27,6 +27,8 @@
 #include <QTimer>
 #include <QVBoxLayout>
 
+#include <functional>
+
 using namespace Qt::StringLiterals;
 
 namespace
@@ -51,10 +53,13 @@ public:
 class EditorKeyFilter : public QObject
 {
 public:
-    EditorKeyFilter(KUrlNavigator *navigator, DirView *view)
+    // openFile is given a typed path that is an existing local file, so the navigator
+    // doesn't open it in another program.
+    EditorKeyFilter(KUrlNavigator *navigator, DirView *view, std::function<void(const QString &)> openFile)
         : QObject(navigator)
         , m_navigator(navigator)
         , m_view(view)
+        , m_openFile(std::move(openFile))
     {
     }
 
@@ -69,6 +74,16 @@ protected:
                 return true;
             }
             if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
+                // KUrlNavigator opens a typed file path in its default program (an emulator
+                // for a disk image) and takes a bare file name for a web address.
+                const QString path = typedLocalPath();
+                if (!path.isEmpty() && QFileInfo(path).isFile()) {
+                    m_openFile(path);
+                    m_navigator->editor()->lineEdit()->setText(m_navigator->locationUrl().toDisplayString(QUrl::PreferLocalFile));
+                    m_navigator->setUrlEditable(false);
+                    m_view->setFocus();
+                    return true;
+                }
                 // Let the navigator take the new URL first, then return to the list.
                 QTimer::singleShot(0, m_navigator, [this] {
                     m_navigator->setUrlEditable(false);
@@ -80,8 +95,33 @@ protected:
     }
 
 private:
+    // The editor's text as a local path: absolute, ~/..., file:/ or relative to the folder shown.
+    QString typedLocalPath() const
+    {
+        QString text = m_navigator->editor()->lineEdit()->text().trimmed();
+        if (text.isEmpty()) {
+            return {};
+        }
+        if (text == u"~"_s || text.startsWith(u"~/"_s)) {
+            text = QDir::homePath() + text.mid(1);
+        }
+        if (QDir::isAbsolutePath(text)) {
+            return QDir::cleanPath(text);
+        }
+        const QUrl typed(text);
+        if (typed.isLocalFile()) {
+            return typed.toLocalFile();
+        }
+        const QUrl current = m_navigator->locationUrl();
+        if (!typed.scheme().isEmpty() || !current.isLocalFile()) {
+            return {};
+        }
+        return QDir::cleanPath(QDir(current.toLocalFile()).filePath(text));
+    }
+
     KUrlNavigator *m_navigator;
     DirView *m_view;
+    std::function<void(const QString &)> m_openFile;
 };
 }
 
@@ -105,7 +145,21 @@ Pane::Pane(KFilePlacesModel *places, QWidget *parent)
     m_navigator->setPlacesSelectorVisible(true);
     m_navigator->setUrlEditable(false);
     m_navigator->editor()->setFocusPolicy(Qt::ClickFocus);
-    m_navigator->editor()->lineEdit()->installEventFilter(new EditorKeyFilter(m_navigator, m_view));
+    // The combo box keeps the focus and hands keys straight to its line edit, past any
+    // filter on the line edit; watch both.
+    // A typed archive or disk image opens like a folder; any other file is shown in its
+    // folder with the cursor on it, for Enter to open.
+    auto *editorKeys = new EditorKeyFilter(m_navigator, m_view, [this](const QString &path) {
+        const QUrl url = QUrl::fromLocalFile(path);
+        const KFileItem item(url);
+        if (const QString protocol = Archives::browseProtocolFor(path, item.mimetype()); !protocol.isEmpty()) {
+            browseArchive(url, protocol);
+        } else {
+            setUrl(url.adjusted(QUrl::RemoveFilename), url);
+        }
+    });
+    m_navigator->editor()->installEventFilter(editorKeys);
+    m_navigator->editor()->lineEdit()->installEventFilter(editorKeys);
 
     m_model->dirLister()->setAutoErrorHandlingEnabled(true);
     m_model->setDropsAllowed(KDirModel::DropOnDirectory);
@@ -393,16 +447,7 @@ void Pane::openItem(const KFileItem &item, bool external)
     if (!external && item.targetUrl().isLocalFile()) {
         const QString protocol = Archives::protocolFor(item.targetUrl().toLocalFile(), item.mimetype());
         if (!protocol.isEmpty()) {
-            QUrl archiveUrl = item.targetUrl();
-            archiveUrl.setScheme(protocol);
-            setUrl(archiveUrl);
-            // KUrlNavigator re-checks zip:/tar:/... URLs against the file's registered type
-            // and turns them back into file:/ when another package claims the extension.
-            // libarchive:/ URLs are left alone, so use that instead.
-            if (url().isLocalFile() && !Archives::isOwnProtocol(protocol)) {
-                archiveUrl.setScheme(Archives::LibArchiveProtocol);
-                setUrl(archiveUrl);
-            }
+            browseArchive(item.targetUrl(), protocol);
             return;
         }
     }
@@ -411,6 +456,42 @@ void Pane::openItem(const KFileItem &item, bool external)
     job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window()));
     job->setShowOpenOrExecuteDialog(true);
     job->start();
+}
+
+void Pane::stepIntoCurrent()
+{
+    const KFileItem item = currentItem();
+    if (!item.isNull()) {
+        stepInto(item);
+    }
+}
+
+void Pane::stepInto(const KFileItem &item)
+{
+    if (item.isDir()) {
+        setUrl(item.targetUrl());
+        return;
+    }
+    if (!item.targetUrl().isLocalFile()) {
+        return;
+    }
+    if (const QString protocol = Archives::browseProtocolFor(item.targetUrl().toLocalFile(), item.mimetype()); !protocol.isEmpty()) {
+        browseArchive(item.targetUrl(), protocol);
+    }
+}
+
+void Pane::browseArchive(const QUrl &localUrl, const QString &protocol)
+{
+    QUrl archiveUrl = localUrl;
+    archiveUrl.setScheme(protocol);
+    setUrl(archiveUrl);
+    // KUrlNavigator re-checks zip:/tar:/... URLs against the file's registered type
+    // and turns them back into file:/ when another package claims the extension
+    // (a .docx is a zip). libarchive:/ URLs are left alone, so use that instead.
+    if (url().isLocalFile() && !Archives::isOwnProtocol(protocol)) {
+        archiveUrl.setScheme(Archives::LibArchiveProtocol);
+        setUrl(archiveUrl);
+    }
 }
 
 void Pane::setFilter(const QString &filter)

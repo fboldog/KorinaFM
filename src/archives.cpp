@@ -111,15 +111,35 @@ bool Archives::libarchiveRecognizes(const QString &localPath)
 
 QString Archives::protocolFor(const QString &localPath, const QString &mimeType)
 {
-    // Amiga floppies: checked first, by content, as their registered types vary
-    // (emulators claim .adf). Disks without an AmigaDOS file system open in the emulator.
+    // Amiga floppies are checked by content, as their registered types vary (emulators
+    // claim .adf). Like documents, they open in their program on Enter.
+    if (AmigaDisk::isDiskImage(localPath)) {
+        return {};
+    }
+    const QMimeDatabase db;
+    const QMimeType mime = db.mimeTypeForName(mimeType);
+    if (mime.isValid() && isDocument(mime)) {
+        return {};
+    }
+    return browseProtocolFor(localPath, mimeType);
+}
+
+QString Archives::browseProtocolFor(const QString &localPath, const QString &mimeType)
+{
+    // Disks without an AmigaDOS file system (trackloaders) can't be listed.
     if (AmigaDisk::isDiskImage(localPath)) {
         return AmigaDiskProtocol;
     }
     const QMimeDatabase db;
     const QMimeType mime = db.mimeTypeForName(mimeType);
     if (mime.isValid() && isDocument(mime)) {
-        return {};
+        // Browse a document through the container it is built on (zip for docx, odt...).
+        for (const QString &ancestor : mime.allAncestors()) {
+            if (const QString protocol = kdeProtocolFor(db.mimeTypeForName(ancestor)); !protocol.isEmpty()) {
+                return protocol;
+            }
+        }
+        return libarchiveRecognizes(localPath) ? LibArchiveProtocol : QString();
     }
     if (mime.isValid()) {
         if (const QString protocol = kdeProtocolFor(mime); !protocol.isEmpty()) {
