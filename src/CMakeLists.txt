@@ -45,4 +45,11 @@ endif()
 
 install(TARGETS korinafm ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 
+# The plugins (archive worker, F3 viewer) relative to the program, so an install outside
+# Qt's own prefix (cmake --install build --prefix ~/.local) still finds them.
+if(NOT IS_ABSOLUTE "${KDE_INSTALL_BINDIR}" AND NOT IS_ABSOLUTE "${KDE_INSTALL_PLUGINDIR}")
+    file(RELATIVE_PATH korinafm_plugin_reldir "/prefix/${KDE_INSTALL_BINDIR}" "/prefix/${KDE_INSTALL_PLUGINDIR}")
+    target_compile_definitions(korinafm PRIVATE KORINAFM_PLUGIN_RELDIR="${korinafm_plugin_reldir}")
+endif()
+
 add_subdirectory(viewer)

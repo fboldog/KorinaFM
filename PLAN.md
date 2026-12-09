@@ -153,4 +153,13 @@ cmake --build build
 ./build/bin/korinafm
 ```
 
+Install for the current user (no root; `~/.local/bin` must be on PATH). The program finds
+its plugins next to itself, and the menu entry lets the desktop portal recognise the app:
+
+```sh
+cmake -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$HOME/.local
+cmake --build build-release
+cmake --install build-release
+```
+
 Arch packages: `extra-cmake-modules qt6-base kio kxmlgui kconfig ki18n kiconthemes kcoreaddons`.

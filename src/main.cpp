@@ -31,6 +31,13 @@ int main(int argc, char **argv)
         QCoreApplication::addLibraryPath(appDir);
         QCoreApplication::addLibraryPath(appDir + u"/plugins"_s);
     }
+#ifdef KORINAFM_PLUGIN_RELDIR
+    // Installed: the plugin folder of our own prefix, which Qt doesn't search when that
+    // isn't Qt's prefix (e.g. ~/.local).
+    else if (const QString pluginDir = QDir(appDir).absoluteFilePath(QStringLiteral(KORINAFM_PLUGIN_RELDIR)); QFileInfo::exists(pluginDir + u"/kf6/kio"_s)) {
+        QCoreApplication::addLibraryPath(QDir::cleanPath(pluginDir));
+    }
+#endif
     KLocalizedString::setApplicationDomain("korinafm");
 
     KAboutData about(u"korinafm"_s,

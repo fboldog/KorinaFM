@@ -41,6 +41,16 @@ if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
 
-install(FILES org.kde.korinafm.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+# The menu entry runs the program by its full path: a prefix such as ~/.local/bin is not
+# always on the PATH the desktop session starts programs with.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS org.kde.korinafm.desktop)
+file(READ org.kde.korinafm.desktop korinafm_desktop)
+set(korinafm_exec "${KDE_INSTALL_FULL_BINDIR}/korinafm")
+if(korinafm_exec MATCHES " ")
+    set(korinafm_exec "\"${korinafm_exec}\"")
+endif()
+string(REPLACE "Exec=korinafm " "Exec=${korinafm_exec} " korinafm_desktop "${korinafm_desktop}")
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/org.kde.korinafm.desktop CONTENT "${korinafm_desktop}")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.kde.korinafm.desktop DESTINATION ${KDE_INSTALL_APPDIR})
 
 feature_summary(WHAT ALL INCLUDE_QUIET_PACKAGES FATAL_ON_MISSING_REQUIRED_PACKAGES)
