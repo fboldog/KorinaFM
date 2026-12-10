@@ -133,8 +133,9 @@ void FileOps::trashOrDelete(const KFileItemList &items, bool permanently, QWidge
             canTrash = false; // remote locations and trash:/ itself have no trash
         }
     }
+    // Always ask, trash included: KDE's own default only asks before deleting for good.
     using Iface = KIO::AskUserActionInterface;
-    auto *job = new KIO::DeleteOrTrashJob(urls, canTrash ? Iface::Trash : Iface::Delete, Iface::DefaultConfirmation, window);
+    auto *job = new KIO::DeleteOrTrashJob(urls, canTrash ? Iface::Trash : Iface::Delete, Iface::ForceConfirmation, window);
     KJobWidgets::setWindow(job, window);
     job->start();
 }
