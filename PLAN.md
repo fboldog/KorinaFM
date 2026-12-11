@@ -116,7 +116,24 @@ Changing disks (copy in, delete, rename, new folder) and File → New Amiga Disk
 point to in Settings → Configure KorinaFM (`src/amigasettings.cpp`). Writing is off until
 the user turns it on there, as it changes images in place. Writes to one image are
 serialised with a lock file; KIO falls back to copy + delete for moves between disks.
-Not yet: archives inside archives (an .adf inside a .zip), hard disk images (.hdf), DMS.
+
+**Amiga hard disks:** hard disk images (.hdf with an RDB, Emu68 card images whose MBR holds
+RDBs in 0x76 partitions) and floppies with other file systems (PFS, SFS) are opened with
+AmiFUSE (https://github.com/reinauer/AmiFUSE), which runs the real Amiga file system
+handlers under emulation; the user installs it (`pip install amifuse` in a venv, or a
+source checkout with its `.venv`) and points to it in Settings → Configure KorinaFM.
+Enter opens such an image in its program (an emulator); Ctrl+↓ lists its partitions
+(`amifuse:/path/disk.hdf`, read natively by `src/amigardb.cpp` and named as AmiFUSE names
+them: `DH0`, a repeated one `DH0.1`). Entering a partition mounts it under
+`$XDG_RUNTIME_DIR/korinafm/amifuse/` (`src/amigamounts.cpp`, done by the worker, which
+redirects there), so its files are plain local files for every operation and program.
+Backspace at the top of a partition goes back to the partition list. A partition is
+unmounted about 2 s after neither pane shows it, unless a file operation is running, and
+on quit; one still in use stays mounted and is reused. Writing follows "Allow changes to
+disk images" (`amifuse mount --write`). Deleting there skips the trash, which would land on
+the Amiga disk itself. A pane inside a partition is saved as its `amifuse:/` place, so the
+next start mounts it again. Needs FUSE (fuse2 for AmiFUSE's fusepy, fuse3's fusermount).
+Not yet: archives inside archives (an .adf inside a .zip), physical drives (CF/SD cards), DMS.
 
 **Startup:** the F3 viewer is a plugin (`src/viewer/`, loaded by `src/viewerloader.cpp`), so
 KTextEditor and the ~20 libraries behind it (QML, spell checking, text-to-speech with an
@@ -127,8 +144,11 @@ Extra keys beyond the table below: Left / Right go up / enter a folder, Shift+En
 a folder or archive in its default app, Shift+arrows mark while moving, Ctrl+Z undoes the
 last file operation, Ctrl+Shift+C copies the location of the selected items.
 
-Dev aids (in `main.cpp`): `KORINAFM_KEYS="Down,Space,Tab"` sends key presses and
-`KORINAFM_GRAB=/tmp/shot.png` saves a picture of the window and quits.
+Dev aids (in `main.cpp`): `KORINAFM_KEYS="Down,Space,Tab"` sends key presses (`Wait`
+pauses a second, e.g. for a mount) and `KORINAFM_GRAB=/tmp/shot.png` saves a picture of the
+window and quits. Run them with `XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME`
+pointing at a scratch folder, or they change your own settings and saved state.
+`KORINAFM_AMIFUSE` and `KORINAFM_MOUNT_DIR` set AmiFUSE and the mount folder for tests.
 
 ## Milestones
 

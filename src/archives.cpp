@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "archives.h"
 #include "amigadisk.h"
+#include "amigamounts.h"
+#include "amigardb.h"
 
 #include <KProtocolInfo>
 #include <KProtocolManager>
@@ -111,9 +113,9 @@ bool Archives::libarchiveRecognizes(const QString &localPath)
 
 QString Archives::protocolFor(const QString &localPath, const QString &mimeType)
 {
-    // Amiga floppies are checked by content, as their registered types vary (emulators
-    // claim .adf). Like documents, they open in their program on Enter.
-    if (AmigaDisk::isDiskImage(localPath)) {
+    // Amiga floppies and hard disks are checked by content, as their registered types vary
+    // (emulators claim .adf and .hdf). Like documents, they open in their program on Enter.
+    if (AmigaDisk::isDiskImage(localPath) || AmigaRdb::isMountableImage(localPath)) {
         return {};
     }
     const QMimeDatabase db;
@@ -129,6 +131,10 @@ QString Archives::browseProtocolFor(const QString &localPath, const QString &mim
     // Disks without an AmigaDOS file system (trackloaders) can't be listed.
     if (AmigaDisk::isDiskImage(localPath)) {
         return AmigaDiskProtocol;
+    }
+    // Hard disk partitions and other file systems: mounted with AmiFUSE.
+    if (AmigaRdb::isMountableImage(localPath)) {
+        return AmigaMounts::Protocol;
     }
     const QMimeDatabase db;
     const QMimeType mime = db.mimeTypeForName(mimeType);
@@ -154,7 +160,7 @@ QString Archives::browseProtocolFor(const QString &localPath, const QString &mim
 
 bool Archives::isOwnProtocol(const QString &scheme)
 {
-    return scheme == LibArchiveProtocol || scheme == AmigaDiskProtocol;
+    return scheme == LibArchiveProtocol || scheme == AmigaDiskProtocol || scheme == AmigaMounts::Protocol;
 }
 
 bool Archives::isArchiveRoot(const QUrl &url)

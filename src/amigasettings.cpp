@@ -21,6 +21,25 @@ bool isExecutableFile(const QString &path)
     const QFileInfo info(path);
     return info.isFile() && info.isExecutable();
 }
+
+// A program given as itself, or as a folder holding it: a venv (bin/), the folder it is
+// in, or a source checkout with its venv in .venv.
+QString resolveTool(const QString &setting, const QString &program)
+{
+    const QString path = setting.trimmed();
+    if (path.isEmpty()) {
+        return QStandardPaths::findExecutable(program);
+    }
+    if (QFileInfo(path).isDir()) {
+        for (const QString &dir : {u"/bin/"_s, u"/"_s, u"/.venv/bin/"_s}) {
+            if (const QString candidate = path + dir + program; isExecutableFile(candidate)) {
+                return candidate;
+            }
+        }
+        return {};
+    }
+    return isExecutableFile(path) ? path : QString();
+}
 }
 
 QString AmigaSettings::xdftoolSetting()
@@ -37,19 +56,32 @@ void AmigaSettings::setXdftoolSetting(const QString &pathOrFolder)
 
 QString AmigaSettings::resolveXdftool(const QString &setting)
 {
-    const QString path = setting.trimmed();
-    if (path.isEmpty()) {
-        return QStandardPaths::findExecutable(u"xdftool"_s);
+    return resolveTool(setting, u"xdftool"_s);
+}
+
+QString AmigaSettings::amifuseSetting()
+{
+    KConfig config(u"korinafmrc"_s, KConfig::SimpleConfig);
+    return group(config).readEntry("Amifuse", QString());
+}
+
+void AmigaSettings::setAmifuseSetting(const QString &pathOrFolder)
+{
+    KConfig config(u"korinafmrc"_s, KConfig::SimpleConfig);
+    group(config).writeEntry("Amifuse", pathOrFolder);
+}
+
+QString AmigaSettings::resolveAmifuse(const QString &setting)
+{
+    return resolveTool(setting, u"amifuse"_s);
+}
+
+QString AmigaSettings::amifuse()
+{
+    if (qEnvironmentVariableIsSet("KORINAFM_AMIFUSE")) {
+        return resolveAmifuse(qEnvironmentVariable("KORINAFM_AMIFUSE"));
     }
-    if (QFileInfo(path).isDir()) {
-        for (const QString &candidate : QStringList{path + u"/bin/xdftool"_s, path + u"/xdftool"_s}) {
-            if (isExecutableFile(candidate)) {
-                return candidate;
-            }
-        }
-        return {};
-    }
-    return isExecutableFile(path) ? path : QString();
+    return resolveAmifuse(amifuseSetting());
 }
 
 QString AmigaSettings::xdftool()

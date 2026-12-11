@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pane.h"
+#include "amigamounts.h"
 #include "archives.h"
 #include "dirview.h"
+#include "fileops.h"
 
 #include <KConfigGroup>
 #include <KDirLister>
 #include <KDirModel>
 #include <KDirSortFilterProxyModel>
 #include <KFilePlacesModel>
+#include <KIO/CopyJob>
 #include <KIO/DropJob>
 #include <KIO/JobUiDelegateFactory>
 #include <KIO/OpenUrlJob>
 #include <KIO/Global>
+#include <KIO/StatJob>
 #include <KJobWidgets>
 #include <KLocalizedString>
 #include <KUrlComboBox>
@@ -36,6 +40,15 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+// A drop asks what to do, then starts the copy or move as a job of its own.
+void trackDrop(KIO::DropJob *job)
+{
+    FileOps::track(job);
+    QObject::connect(job, &KIO::DropJob::copyJobStarted, [](KIO::CopyJob *copy) {
+        FileOps::track(copy);
+    });
+}
+
 // KDE reads a .desktop file's icon only if it trusts the file (executable, owned by root,
 // or installed as an application); otherwise it refuses and logs a warning, which it does
 // on every repaint of the row, e.g. on hover. The same check, without the warning.
@@ -237,7 +250,7 @@ Pane::Pane(KFilePlacesModel *places, QWidget *parent)
         }
     });
     connect(m_navigator, &KUrlNavigator::urlsDropped, this, [](const QUrl &destination, QDropEvent *event) {
-        KIO::drop(event, destination);
+        trackDrop(KIO::drop(event, destination));
     });
 
     KDirLister *lister = m_model->dirLister();
@@ -310,6 +323,51 @@ void Pane::setUrl(const QUrl &url, const QUrl &selectUrl)
     if (!url.isValid()) {
         return;
     }
+    if (m_resolving) {
+        m_resolving->kill(); // went elsewhere before the disk was mounted
+    }
+    if (url.scheme() == AmigaMounts::Protocol) {
+        resolveAmifuse(url, selectUrl);
+        return;
+    }
+    showUrl(url, selectUrl);
+}
+
+void Pane::resolveAmifuse(const QUrl &url, const QUrl &selectUrl)
+{
+    auto *job = KIO::stat(url, KIO::StatJob::SourceSide, KIO::StatBasic, KIO::HideProgressInfo);
+    job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window()));
+    m_resolving = job;
+    m_statusLabel->setText(i18n("Opening %1…", url.fileName()));
+    auto redirected = std::make_shared<QUrl>();
+    connect(job, &KIO::StatJob::redirection, this, [redirected](KIO::Job *, const QUrl &to) {
+        *redirected = to;
+    });
+    connect(job, &KJob::result, this, [this, job, url, selectUrl, redirected] {
+        updateStatus();
+        if (job->error()) {
+            return; // reported by the job
+        }
+        // A partition or floppy is now mounted; an image root lists its partitions.
+        showUrl(redirected->isValid() ? *redirected : url, selectUrl);
+    });
+}
+
+bool Pane::showsMount(const QString &mountPoint) const
+{
+    if (m_resolving) {
+        return true; // opening a disk, maybe that one
+    }
+    const QUrl shown = url();
+    if (!shown.isLocalFile()) {
+        return false;
+    }
+    const QString path = QDir::cleanPath(shown.toLocalFile());
+    return path == mountPoint || path.startsWith(mountPoint + u'/');
+}
+
+void Pane::showUrl(const QUrl &url, const QUrl &selectUrl)
+{
     m_pendingSelect = selectUrl;
     if (url.matches(m_navigator->locationUrl(), QUrl::StripTrailingSlash)) {
         applyPendingSelection();
@@ -340,7 +398,21 @@ void Pane::goUp()
     const QUrl current = url();
     QUrl parent;
     QUrl select = current;
-    if (Archives::isArchiveRoot(current)) {
+    const auto mount = current.isLocalFile() ? AmigaMounts::mountOf(current.toLocalFile()) : std::nullopt;
+    if (mount && QDir::cleanPath(current.toLocalFile()) == QDir::cleanPath(mount->mountPoint)) {
+        // Out of a mounted partition: back to the image's partitions, or for a floppy to
+        // the folder holding it.
+        const QFileInfo image(mount->image);
+        if (mount->partition.isEmpty()) {
+            parent = QUrl::fromLocalFile(image.absolutePath());
+            select = QUrl::fromLocalFile(image.absoluteFilePath());
+        } else {
+            parent.setScheme(AmigaMounts::Protocol);
+            parent.setPath(image.absoluteFilePath());
+            select = parent;
+            select.setPath(parent.path() + u'/' + mount->partition);
+        }
+    } else if (Archives::isArchiveRoot(current)) {
         const QFileInfo archive(current.adjusted(QUrl::StripTrailingSlash).path());
         parent = QUrl::fromLocalFile(archive.absolutePath());
         select = QUrl::fromLocalFile(archive.absoluteFilePath());
@@ -614,11 +686,20 @@ void Pane::handleDrop(QDropEvent *event, const QModelIndex &target)
     }
     KIO::DropJob *job = KIO::drop(event, destination);
     KJobWidgets::setWindow(job, window());
+    trackDrop(job);
 }
 
 void Pane::saveState(KConfigGroup &group) const
 {
-    group.writeEntry("Url", url().toString());
+    // A mounted Amiga partition is saved as the amifuse:/ place it came from, so it is
+    // mounted again on the next start.
+    QUrl saved = url();
+    if (saved.isLocalFile()) {
+        if (const auto mount = AmigaMounts::mountOf(saved.toLocalFile())) {
+            saved = AmigaMounts::sourceUrl(*mount, saved.toLocalFile());
+        }
+    }
+    group.writeEntry("Url", saved.toString());
     group.writeEntry("Header", m_view->header()->saveState());
 }
 

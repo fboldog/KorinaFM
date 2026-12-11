@@ -4,6 +4,8 @@ target_sources(korinafm PRIVATE
     main.cpp
     archives.cpp archives.h
     amigadisk.cpp amigadisk.h
+    amigamounts.cpp amigamounts.h
+    amigardb.cpp amigardb.h
     amigasettings.cpp amigasettings.h
     newdiskdialog.cpp newdiskdialog.h
     settingsdialog.cpp settingsdialog.h

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mainwindow.h"
+#include "amigamounts.h"
 #include "commandpalette.h"
 #include "dirview.h"
 #include "fileops.h"
@@ -41,6 +42,7 @@ MainWindow::MainWindow(const QList<QUrl> &urls, QWidget *parent)
     , m_left(new Pane(m_places, m_splitter))
     , m_right(new Pane(m_places, m_splitter))
     , m_active(m_left)
+    , m_unmountTimer(new QTimer(this))
 {
     m_splitter->addWidget(m_left);
     m_splitter->addWidget(m_right);
@@ -55,6 +57,19 @@ MainWindow::MainWindow(const QList<QUrl> &urls, QWidget *parent)
             showContextMenu(pane, pos, onItem);
         });
     }
+
+    // Mounted Amiga partitions are let go shortly after the panes leave them.
+    m_unmountTimer->setSingleShot(true);
+    m_unmountTimer->setInterval(2000);
+    connect(m_unmountTimer, &QTimer::timeout, this, [this] {
+        unmountDisks(false);
+    });
+    for (Pane *pane : {m_left, m_right}) {
+        connect(pane, &Pane::urlChanged, m_unmountTimer, qOverload<>(&QTimer::start));
+    }
+    FileOps::setWhenIdle([this] {
+        m_unmountTimer->start();
+    });
 
     KIO::FileUndoManager::self()->uiInterface()->setParentWidget(this);
 
@@ -183,7 +198,21 @@ void MainWindow::saveSettings()
 bool MainWindow::queryClose()
 {
     saveSettings();
+    unmountDisks(true);
     return true;
+}
+
+void MainWindow::unmountDisks(bool all)
+{
+    for (const AmigaMounts::Mount &mount : AmigaMounts::mounts()) {
+        if (!all && (FileOps::busy() || m_left->showsMount(mount.mountPoint) || m_right->showsMount(mount.mountPoint))) {
+            continue;
+        }
+        // A disk still in use (a file open in another program) stays mounted; it is tried
+        // again the next time, and reused if it is opened again.
+        QString error;
+        AmigaMounts::unmount(mount.mountPoint, error);
+    }
 }
 
 Pane *MainWindow::activePane() const

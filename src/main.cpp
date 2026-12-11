@@ -72,10 +72,15 @@ int main(int argc, char **argv)
     });
     // Development aids, used for screenshots and smoke tests:
     //   KORINAFM_KEYS="Down,Space,Ctrl+Shift+P"  key presses sent to the focused widget, 150 ms apart
+    //                                            ("Wait" pauses a second)
     //   KORINAFM_GRAB=/path.png                   saves a picture of the window (with popups and dialogs) and quits
     const QStringList keys = qEnvironmentVariable("KORINAFM_KEYS").split(u',', Qt::SkipEmptyParts);
     int delay = 1200;
     for (const QString &key : keys) {
+        if (key == u"Wait"_s) { // a second for something slow, such as mounting a disk
+            delay += 1000;
+            continue;
+        }
         QTimer::singleShot(delay, window, [key, window] {
             const QKeySequence sequence = QKeySequence::fromString(key == u"Comma"_s ? u","_s : key);
             if (sequence.isEmpty()) {

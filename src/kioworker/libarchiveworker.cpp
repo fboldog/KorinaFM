@@ -9,13 +9,20 @@
 // They are read natively by AmigaDisk; changes (put, mkdir, del, rename) go through amitools'
 // xdftool when the user has set it up and allowed writing (see amigasettings.h).
 //
+// amifuse:/ — Amiga hard disk images (.hdf) and floppies with other file systems (PFS, SFS).
+// amifuse:/home/me/Work.hdf lists its partitions; anything below one mounts that partition
+// with AmiFUSE and redirects there (see amigamounts.h), so its files are local files.
+//
 // The archive's table of contents is scanned once and cached for as long as the file's
 // size and modification time stay the same; KIO keeps idle workers around, so browsing
 // within one archive does not rescan it.
 
 #include "amigadisk.h"
+#include "amigamounts.h"
+#include "amigardb.h"
 #include "amigasettings.h"
 
+#include <KIO/Global>
 #include <KIO/WorkerBase>
 
 #include <QCoreApplication>
@@ -140,6 +147,7 @@ public:
     LibArchiveWorker(const QByteArray &protocol, const QByteArray &pool, const QByteArray &app)
         : KIO::WorkerBase(protocol, pool, app)
         , m_writable(protocol == "adf")
+        , m_amifuse(protocol == AmigaMounts::Protocol.toLatin1())
     {
     }
 
@@ -160,6 +168,8 @@ private:
     };
 
     KIO::WorkerResult splitUrl(const QUrl &url, Location &location) const;
+    // amifuse:/ — lists the partitions, or mounts one and redirects into it.
+    KIO::WorkerResult amifuseRequest(const QUrl &url, bool listing);
     KIO::WorkerResult locate(const QUrl &url, Location &location, int &node);
     // For changes: loads the disk; node is the existing entry or -1, parent must be a folder.
     KIO::WorkerResult locateForChange(const QUrl &url, Location &location, int &node);
@@ -180,6 +190,7 @@ private:
     std::vector<Node> m_nodes; // m_nodes[0] is the archive root
     std::unique_ptr<AmigaDisk> m_disk; // set when the cached tree is an Amiga disk
     bool m_writable = false; // serving adf:/
+    bool m_amifuse = false; // serving amifuse:/
 };
 
 KIO::WorkerResult LibArchiveWorker::load(const QString &archivePath)
@@ -445,8 +456,74 @@ KIO::UDSEntry LibArchiveWorker::udsEntry(const Node &node, const QString &name) 
     return entry;
 }
 
+KIO::WorkerResult LibArchiveWorker::amifuseRequest(const QUrl &url, bool listing)
+{
+    Location location;
+    if (const KIO::WorkerResult split = splitUrl(url, location); !split.success()) {
+        return split;
+    }
+    const QList<AmigaRdb::Partition> partitions = AmigaRdb::partitions(location.archivePath);
+    if (partitions.isEmpty()) {
+        return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED, u"%1 has no Amiga partitions."_s.arg(location.archivePath));
+    }
+    const bool floppy = partitions.size() == 1 && partitions.first().name.isEmpty();
+    QString partition;
+    QString rest = location.innerPath;
+    if (!floppy) {
+        if (rest.isEmpty()) {
+            // The image itself: a folder of partitions.
+            const QFileInfo image(location.archivePath);
+            auto entryFor = [&image](const QString &name, quint64 size) {
+                KIO::UDSEntry entry;
+                entry.fastInsert(KIO::UDSEntry::UDS_NAME, name);
+                entry.fastInsert(KIO::UDSEntry::UDS_FILE_TYPE, S_IFDIR);
+                entry.fastInsert(KIO::UDSEntry::UDS_ACCESS, 0755);
+                entry.fastInsert(KIO::UDSEntry::UDS_SIZE, qint64(size));
+                entry.fastInsert(KIO::UDSEntry::UDS_MODIFICATION_TIME, image.lastModified().toSecsSinceEpoch());
+                return entry;
+            };
+            if (!listing) {
+                statEntry(entryFor(image.fileName(), 0));
+                return KIO::WorkerResult::pass();
+            }
+            KIO::UDSEntryList entries{entryFor(u"."_s, 0)};
+            for (const AmigaRdb::Partition &p : partitions) {
+                KIO::UDSEntry entry = entryFor(p.name, p.size);
+                // The size column is empty for folders, so the label carries it.
+                entry.fastInsert(KIO::UDSEntry::UDS_DISPLAY_NAME, p.name + u"  ·  "_s + p.dosType + u"  ·  "_s + KIO::convertSize(p.size));
+                entry.fastInsert(KIO::UDSEntry::UDS_ICON_NAME, u"drive-harddisk"_s);
+                entry.fastInsert(KIO::UDSEntry::UDS_COMMENT, p.bootable ? p.dosType + u", bootable"_s : p.dosType);
+                entries.append(entry);
+            }
+            listEntries(entries);
+            return KIO::WorkerResult::pass();
+        }
+        const QString wanted = rest.section(u'/', 0, 0);
+        for (const AmigaRdb::Partition &p : partitions) {
+            if (p.name.compare(wanted, Qt::CaseInsensitive) == 0) {
+                partition = p.name;
+            }
+        }
+        if (partition.isEmpty()) {
+            return KIO::WorkerResult::fail(KIO::ERR_DOES_NOT_EXIST, url.toDisplayString());
+        }
+        rest = rest.section(u'/', 1);
+    }
+
+    QString error;
+    const QString mountPoint = AmigaMounts::mount(location.archivePath, partition, error);
+    if (mountPoint.isEmpty()) {
+        return KIO::WorkerResult::fail(KIO::ERR_WORKER_DEFINED, error);
+    }
+    redirection(QUrl::fromLocalFile(rest.isEmpty() ? mountPoint : mountPoint + u'/' + rest));
+    return KIO::WorkerResult::pass();
+}
+
 KIO::WorkerResult LibArchiveWorker::stat(const QUrl &url)
 {
+    if (m_amifuse) {
+        return amifuseRequest(url, false);
+    }
     Location location;
     int node = -1;
     const KIO::WorkerResult result = locate(url, location, node);
@@ -463,6 +540,9 @@ KIO::WorkerResult LibArchiveWorker::stat(const QUrl &url)
 
 KIO::WorkerResult LibArchiveWorker::listDir(const QUrl &url)
 {
+    if (m_amifuse) {
+        return amifuseRequest(url, true);
+    }
     Location location;
     int node = -1;
     const KIO::WorkerResult result = locate(url, location, node);
@@ -486,6 +566,9 @@ KIO::WorkerResult LibArchiveWorker::listDir(const QUrl &url)
 
 KIO::WorkerResult LibArchiveWorker::get(const QUrl &url)
 {
+    if (m_amifuse) {
+        return amifuseRequest(url, false);
+    }
     Location location;
     int nodeIndex = -1;
     const KIO::WorkerResult result = locate(url, location, nodeIndex);

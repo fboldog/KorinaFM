@@ -10,9 +10,13 @@
  * goes through xdftool from amitools (https://github.com/cnvogelg/amitools), which the user
  * installs themselves, system-wide or in a Python venv.
  *
+ * Hard disk images (.hdf) and floppies with other file systems (PFS, SFS) are mounted with
+ * AmiFUSE (https://github.com/reinauer/AmiFUSE), which runs the real Amiga file system
+ * handlers; see amigamounts.h.
+ *
  * The worker runs in its own process, so it reads korinafmrc on every call; changes in the
- * settings dialog apply at once. KORINAFM_XDFTOOL and KORINAFM_ADF_WRITE override the file
- * (for tests).
+ * settings dialog apply at once. KORINAFM_XDFTOOL, KORINAFM_AMIFUSE and KORINAFM_ADF_WRITE
+ * override the file (for tests).
  */
 namespace AmigaSettings
 {
@@ -27,6 +31,12 @@ QString resolveXdftool(const QString &setting);
 
 // resolveXdftool() for the current setting (and the environment override).
 QString xdftool();
+
+// The same for amifuse; a folder may also be an AmiFUSE checkout with its .venv inside.
+QString amifuseSetting();
+void setAmifuseSetting(const QString &pathOrFolder);
+QString resolveAmifuse(const QString &setting);
+QString amifuse();
 
 // Whether files on disk images may be changed (copy to, delete, rename, new folder).
 // Off by default: it writes into the user's disk images in place.

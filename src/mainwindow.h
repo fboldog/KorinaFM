@@ -8,6 +8,7 @@ class KFilePlacesModel;
 class KToggleAction;
 class Pane;
 class QSplitter;
+class QTimer;
 
 class MainWindow : public KXmlGuiWindow
 {
@@ -34,6 +35,9 @@ private:
     void switchPane();
     void swapPanes();
     void syncPanes();
+    // Unmounts the Amiga partitions (AmiFUSE) that no pane shows, unless a file operation
+    // is running; with all, every one (on quit).
+    void unmountDisks(bool all);
     void viewFile();
     void editFile();
     void copyFiles();
@@ -73,5 +77,6 @@ private:
     Pane *m_left;
     Pane *m_right;
     Pane *m_active;
+    QTimer *m_unmountTimer;
     KToggleAction *m_showHidden = nullptr;
 };

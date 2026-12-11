@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fileops.h"
+#include "amigamounts.h"
 
 #include <KIO/CopyJob>
 #include <KIO/DeleteOrTrashJob>
@@ -28,8 +29,12 @@ using namespace Qt::StringLiterals;
 
 namespace
 {
+int runningJobs = 0;
+std::function<void()> idleCallback;
+
 void prepareJob(KJob *job, QWidget *window)
 {
+    FileOps::track(job);
     KJobWidgets::setWindow(job, window);
     if (job->uiDelegate()) {
         job->uiDelegate()->setAutoErrorHandlingEnabled(true);
@@ -129,15 +134,38 @@ void FileOps::trashOrDelete(const KFileItemList &items, bool permanently, QWidge
     const QList<QUrl> urls = items.urlList();
     bool canTrash = !permanently;
     for (const QUrl &url : urls) {
-        if (!url.isLocalFile()) {
-            canTrash = false; // remote locations and trash:/ itself have no trash
+        // Remote locations and trash:/ itself have no trash. On a mounted Amiga disk KDE
+        // would put a .Trash folder on the disk itself.
+        if (!url.isLocalFile() || AmigaMounts::mountOf(url.toLocalFile())) {
+            canTrash = false;
         }
     }
     // Always ask, trash included: KDE's own default only asks before deleting for good.
     using Iface = KIO::AskUserActionInterface;
     auto *job = new KIO::DeleteOrTrashJob(urls, canTrash ? Iface::Trash : Iface::Delete, Iface::ForceConfirmation, window);
+    track(job);
     KJobWidgets::setWindow(job, window);
     job->start();
+}
+
+void FileOps::track(KJob *job)
+{
+    ++runningJobs;
+    QObject::connect(job, &KJob::finished, [] {
+        if (--runningJobs == 0 && idleCallback) {
+            idleCallback();
+        }
+    });
+}
+
+bool FileOps::busy()
+{
+    return runningJobs > 0;
+}
+
+void FileOps::setWhenIdle(const std::function<void()> &whenIdle)
+{
+    idleCallback = whenIdle;
 }
 
 void FileOps::rename(const KFileItemList &items, QWidget *window, const std::function<void(const QList<QUrl> &)> &renamed)

@@ -9,7 +9,10 @@ jobs:
   build:
     name: Arch Linux (Qt 6, KF6)
     runs-on: ubuntu-latest
-    container: archlinux:latest
+    container:
+      image: archlinux:latest
+      # FUSE inside the container, for the AmiFUSE test to mount disk images.
+      options: --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor:unconfined
     steps:
       - name: Install dependencies
         run: |
@@ -17,7 +20,7 @@ jobs:
             base-devel git cmake ninja extra-cmake-modules \
             qt6-base kio kxmlgui kconfig ki18n kiconthemes kcoreaddons \
             kjobwidgets kwidgetsaddons ktexteditor libarchive \
-            kio-extras dbus python
+            kio-extras dbus python fuse2 fuse3
 
       - name: Install amitools (xdftool) in a venv
         # Writing to Amiga disk images goes through xdftool; the tests point at the venv
@@ -25,6 +28,13 @@ jobs:
         run: |
           python -m venv /opt/amitools
           /opt/amitools/bin/pip install --quiet amitools
+
+      - name: Install AmiFUSE in a venv
+        # Hard disk images are mounted with AmiFUSE; it brings its own amitools (and
+        # rdbtool, which the test builds its disk with).
+        run: |
+          python -m venv /opt/amifuse
+          /opt/amifuse/bin/pip install --quiet amifuse
 
       - uses: actions/checkout@v4
 
@@ -40,6 +50,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           KORINAFM_XDFTOOL: /opt/amitools
+          KORINAFM_AMIFUSE: /opt/amifuse
         run: dbus-run-session -- ctest --test-dir build --output-on-failure
 
   macos:

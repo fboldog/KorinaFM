@@ -20,27 +20,32 @@ using namespace Qt::StringLiterals;
 
 SettingsDialog::SettingsDialog(QWidget *parent)
     : QDialog(parent)
-    , m_xdftool(new KUrlRequester(this))
-    , m_status(new QLabel(this))
     , m_allowWriting(new QCheckBox(i18n("Allow changes to disk images (copy into, delete, rename, new folder)"), this))
 {
     setWindowTitle(i18n("Configure KorinaFM"));
     setAttribute(Qt::WA_DeleteOnClose);
 
     auto *amiga = new QGroupBox(i18n("Amiga disk images"), this);
-    auto *intro = new QLabel(i18n("Disk images (.adf, .adz) can always be browsed. Changing them and creating new ones "
+    auto *intro = new QLabel(i18n("Floppy images (.adf, .adz) can always be browsed. Changing them and creating new ones "
                                   "uses <b>xdftool</b> from <a href=\"https://github.com/cnvogelg/amitools\">amitools</a>, "
-                                  "for example installed with <tt>pip install amitools</tt> in a Python venv."),
+                                  "for example installed with <tt>pip install amitools</tt> in a Python venv.<br><br>"
+                                  "Hard disk images (.hdf) and disks with other file systems (PFS, SFS) are opened with "
+                                  "<a href=\"https://github.com/reinauer/AmiFUSE\">AmiFUSE</a>, which mounts them with the "
+                                  "real Amiga file system. Give its program, venv or source folder."),
                              amiga);
     intro->setWordWrap(true);
     intro->setOpenExternalLinks(true);
 
-    m_xdftool->setMode(KFile::File | KFile::Directory | KFile::ExistingOnly | KFile::LocalOnly);
-    m_xdftool->setPlaceholderText(i18n("Search PATH"));
-    m_xdftool->setToolTip(i18n("The xdftool program, or the folder of the Python venv it is installed in"));
-    m_xdftool->setText(AmigaSettings::xdftoolSetting());
-    m_status->setWordWrap(true);
-    m_status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_xdftool.program = u"xdftool"_s;
+    m_xdftool.resolve = AmigaSettings::resolveXdftool;
+    m_xdftool.checkArguments = {u"--help"_s};
+    setupField(m_xdftool, AmigaSettings::xdftoolSetting(), i18n("The xdftool program, or the folder of the Python venv it is installed in"));
+    m_amifuse.program = u"amifuse"_s;
+    m_amifuse.resolve = AmigaSettings::resolveAmifuse;
+    m_amifuse.checkArguments = {u"--version"_s};
+    setupField(m_amifuse,
+               AmigaSettings::amifuseSetting(),
+               i18n("The amifuse program, the folder of the Python venv it is installed in, or an AmiFUSE source folder with its .venv"));
 
     m_allowWriting->setChecked(AmigaSettings::writingAllowed());
     auto *warning = new QLabel(i18n("Changes are written straight into the image file. Keep copies of disks you care about."), amiga);
@@ -48,8 +53,10 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     warning->setEnabled(false);
 
     auto *form = new QFormLayout;
-    form->addRow(i18n("xdftool:"), m_xdftool);
-    form->addRow(QString(), m_status);
+    form->addRow(i18n("xdftool:"), m_xdftool.path);
+    form->addRow(QString(), m_xdftool.status);
+    form->addRow(i18n("AmiFUSE:"), m_amifuse.path);
+    form->addRow(QString(), m_amifuse.status);
     auto *amigaLayout = new QVBoxLayout(amiga);
     amigaLayout->addWidget(intro);
     amigaLayout->addLayout(form);
@@ -65,58 +72,74 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     layout->addStretch();
     layout->addWidget(buttons);
 
+    resize(600, sizeHint().height());
+}
+
+void SettingsDialog::setupField(ToolField &field, const QString &setting, const QString &toolTip)
+{
+    field.path = new KUrlRequester(this);
+    field.path->setMode(KFile::File | KFile::Directory | KFile::ExistingOnly | KFile::LocalOnly);
+    field.path->setPlaceholderText(i18n("Search PATH"));
+    field.path->setToolTip(toolTip);
+    field.path->setText(setting);
+    field.status = new QLabel(this);
+    field.status->setWordWrap(true);
+    field.status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+
     // Check the tool while typing, after a short pause.
     auto *delay = new QTimer(this);
     delay->setSingleShot(true);
     delay->setInterval(400);
-    connect(delay, &QTimer::timeout, this, &SettingsDialog::checkXdftool);
-    connect(m_xdftool, &KUrlRequester::textChanged, delay, qOverload<>(&QTimer::start));
-    checkXdftool();
-
-    resize(560, sizeHint().height());
+    connect(delay, &QTimer::timeout, this, [this, &field] {
+        checkTool(field);
+    });
+    connect(field.path, &KUrlRequester::textChanged, delay, qOverload<>(&QTimer::start));
+    checkTool(field);
 }
 
-void SettingsDialog::checkXdftool()
+void SettingsDialog::checkTool(ToolField &field)
 {
-    if (m_check) {
-        m_check->disconnect(this);
-        m_check->kill();
-        m_check->deleteLater();
-        m_check = nullptr;
+    if (field.check) {
+        field.check->disconnect(this);
+        field.check->kill();
+        field.check->deleteLater();
+        field.check = nullptr;
     }
-    const QString setting = m_xdftool->text().trimmed();
-    const QString tool = AmigaSettings::resolveXdftool(setting);
+    const QString setting = field.path->text().trimmed();
+    const QString tool = field.resolve(setting);
     if (tool.isEmpty()) {
-        m_status->setText(setting.isEmpty() ? i18n("✗ xdftool was not found in PATH.") : i18n("✗ No xdftool there."));
+        field.status->setText(setting.isEmpty() ? i18n("✗ %1 was not found in PATH.", field.program) : i18n("✗ No %1 there.", field.program));
         return;
     }
-    // Run it once, so a broken venv shows up here rather than on the first copy.
-    m_status->setText(i18n("Checking %1…", tool));
-    m_check = new QProcess(this);
-    m_check->setProcessChannelMode(QProcess::MergedChannels);
-    connect(m_check, &QProcess::finished, this, [this, tool](int exitCode, QProcess::ExitStatus status) {
-        const QString output = QString::fromUtf8(m_check->readAll());
-        if (status == QProcess::NormalExit && exitCode == 0 && output.contains(u"usage"_s, Qt::CaseInsensitive)) {
-            m_status->setText(i18n("✓ Using %1", tool));
+    // Run it once, so a broken venv shows up here rather than on first use.
+    field.status->setText(i18n("Checking %1…", tool));
+    auto *check = new QProcess(this);
+    field.check = check;
+    check->setProcessChannelMode(QProcess::MergedChannels);
+    connect(check, &QProcess::finished, this, [&field, check, tool](int exitCode, QProcess::ExitStatus status) {
+        const QString output = QString::fromUtf8(check->readAll()).trimmed();
+        if (status == QProcess::NormalExit && exitCode == 0) {
+            field.status->setText(i18n("✓ Using %1", tool));
         } else {
-            m_status->setText(i18n("✗ %1 does not run: %2", tool, output.trimmed().section(u'\n', -1)));
+            field.status->setText(i18n("✗ %1 does not run: %2", tool, output.section(u'\n', -1)));
         }
-        m_check->deleteLater();
-        m_check = nullptr;
+        check->deleteLater();
+        field.check = nullptr;
     });
-    connect(m_check, &QProcess::errorOccurred, this, [this, tool](QProcess::ProcessError error) {
+    connect(check, &QProcess::errorOccurred, this, [&field, check, tool](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
-            m_status->setText(i18n("✗ %1 does not start: %2", tool, m_check->errorString()));
-            m_check->deleteLater();
-            m_check = nullptr;
+            field.status->setText(i18n("✗ %1 does not start: %2", tool, check->errorString()));
+            check->deleteLater();
+            field.check = nullptr;
         }
     });
-    m_check->start(tool, {u"--help"_s});
+    check->start(tool, field.checkArguments);
 }
 
 void SettingsDialog::accept()
 {
-    AmigaSettings::setXdftoolSetting(m_xdftool->text().trimmed());
+    AmigaSettings::setXdftoolSetting(m_xdftool.path->text().trimmed());
+    AmigaSettings::setAmifuseSetting(m_amifuse.path->text().trimmed());
     AmigaSettings::setWritingAllowed(m_allowWriting->isChecked());
     QDialog::accept();
 }

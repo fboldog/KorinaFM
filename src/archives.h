@@ -18,7 +18,7 @@ namespace Archives
 inline const QString LibArchiveProtocol = QStringLiteral("libarchive");
 inline const QString AmigaDiskProtocol = QStringLiteral("adf");
 
-// libarchive or adf: the protocols of our own worker, whose URLs are local file paths.
+// libarchive, adf or amifuse: the protocols of our own worker, whose URLs are local file paths.
 bool isOwnProtocol(const QString &scheme);
 
 // The protocol Enter browses the local file at path with: plain archives only. An empty

@@ -2,6 +2,8 @@
 // Which files Enter browses as archives, and through which protocol.
 
 #include "amigadiskwriter.h"
+#include "amigamounts.h"
+#include "amigardbwriter.h"
 #include "amigalha.h"
 #include "archives.h"
 
@@ -146,6 +148,14 @@ void DetectionTest::detect_data()
     QByteArray unknownType = disk;
     unknownType[3] = 8;
     QTest::newRow("adf with an unknown DOS type") << writeFile(u"dos8.adf"_s, unknownType) << QString() << QString();
+    // Hard disks (RDB) and floppies with other file systems: Enter opens them in their
+    // program, Ctrl+Down lists the partitions, which AmiFUSE mounts.
+    QTest::newRow("hdf") << writeFile(u"disk.hdf"_s, AmigaRdbWriter::write({{"DH0"}, {"DH1"}})) << QString() << AmigaMounts::Protocol;
+    QTest::newRow("hdf with another name") << writeFile(u"SystemDisk"_s, AmigaRdbWriter::write({{"DH0"}})) << QString() << AmigaMounts::Protocol;
+    QTest::newRow("Emu68 card image") << writeFile(u"card.img"_s, AmigaRdbWriter::write({{"SDH0"}}, 64, 2048)) << QString() << AmigaMounts::Protocol;
+    QByteArray pfsFloppy(901120, '\0');
+    pfsFloppy.replace(0, 4, QByteArray("PFS\1", 4));
+    QTest::newRow("PFS floppy") << writeFile(u"pfs.adf"_s, pfsFloppy) << QString() << AmigaMounts::Protocol;
     QTest::newRow("text file") << writeFile(u"notes.txt"_s, "just text\n") << QString() << QString();
     QTest::newRow("random binary") << writeFile(u"blob.bin"_s, QByteArray(4096, '\x5a')) << QString() << QString();
     QTest::newRow("empty file") << writeFile(u"empty"_s, QByteArray()) << QString() << QString();

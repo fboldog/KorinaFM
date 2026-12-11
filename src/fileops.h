@@ -6,6 +6,7 @@
 
 #include <functional>
 
+class KJob;
 class QWidget;
 
 /*
@@ -33,4 +34,10 @@ void openTerminal(const QUrl &url, QWidget *window);
 
 // Opens the item in the user's default text editor.
 void edit(const KFileItem &item, QWidget *window);
+
+// File operations still running (copies, moves, deletes, drops). Mounted Amiga disks are
+// only unmounted while none is; whenIdle is called each time the last one ends.
+void track(KJob *job);
+bool busy();
+void setWhenIdle(const std::function<void()> &whenIdle);
 }

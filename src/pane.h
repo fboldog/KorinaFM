@@ -2,6 +2,7 @@
 #pragma once
 
 #include <KFileItem>
+#include <QPointer>
 #include <QUrl>
 #include <QWidget>
 
@@ -10,6 +11,7 @@ class KConfigGroup;
 class KDirModel;
 class KDirSortFilterProxyModel;
 class KFilePlacesModel;
+class KJob;
 class KUrlNavigator;
 class QLabel;
 
@@ -27,6 +29,8 @@ public:
     QUrl url() const;
     // Shows url; once listed, puts the cursor on selectUrl (if given).
     void setUrl(const QUrl &url, const QUrl &selectUrl = {});
+    // Mounted Amiga partitions this pane shows (or is opening), for MainWindow to keep.
+    bool showsMount(const QString &mountPoint) const;
     void selectUrlWhenListed(const QUrl &url);
 
     void goUp();
@@ -69,6 +73,11 @@ Q_SIGNALS:
     void contextMenuRequested(const QPoint &globalPos, bool onItem);
 
 private:
+    // setUrl() without the amifuse:/ step.
+    void showUrl(const QUrl &url, const QUrl &selectUrl);
+    // amifuse:/ partitions are mounted first (by the worker), then shown as the local
+    // folder they are mounted on, so history and the path bar hold that folder.
+    void resolveAmifuse(const QUrl &url, const QUrl &selectUrl);
     void openUrlInModel(const QUrl &url);
     void openIndex(const QModelIndex &index, bool external);
     void openItem(const KFileItem &item, bool external);
@@ -88,6 +97,7 @@ private:
     QLabel *m_statusLabel;
     QString m_filter;
     QUrl m_pendingSelect;
+    QPointer<KJob> m_resolving; // amifuse:/ stat in progress
     bool m_active = false;
     bool m_settingUrl = false; // in setUrl: the navigator's activation is not the user's
 };

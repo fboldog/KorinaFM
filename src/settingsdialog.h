@@ -3,14 +3,16 @@
 
 #include <QDialog>
 
+#include <functional>
+
 class KUrlRequester;
 class QCheckBox;
 class QLabel;
 class QProcess;
 
 /*
- * Settings → Configure KorinaFM: where xdftool (amitools) is, and whether Amiga disk
- * images may be changed.
+ * Settings → Configure KorinaFM: where xdftool (amitools) and AmiFUSE are, and whether
+ * Amiga disk images may be changed.
  */
 class SettingsDialog : public QDialog
 {
@@ -22,10 +24,20 @@ public:
     void accept() override;
 
 private:
-    void checkXdftool();
+    // A path field for a tool, with a line under it saying whether the tool runs.
+    struct ToolField {
+        QString program; // its name, e.g. xdftool
+        KUrlRequester *path = nullptr;
+        QLabel *status = nullptr;
+        std::function<QString(const QString &)> resolve;
+        QStringList checkArguments; // a harmless run that exits 0
+        QProcess *check = nullptr;
+    };
 
-    KUrlRequester *m_xdftool;
-    QLabel *m_status;
+    void setupField(ToolField &field, const QString &setting, const QString &toolTip);
+    void checkTool(ToolField &field);
+
+    ToolField m_xdftool;
+    ToolField m_amifuse;
     QCheckBox *m_allowWriting;
-    QProcess *m_check = nullptr;
 };
