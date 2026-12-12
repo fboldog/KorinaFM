@@ -168,6 +168,7 @@ private:
     };
 
     KIO::WorkerResult splitUrl(const QUrl &url, Location &location) const;
+    KIO::WorkerResult amigaDisks(bool listing);
     // amifuse:/ — lists the partitions, or mounts one and redirects into it.
     KIO::WorkerResult amifuseRequest(const QUrl &url, bool listing);
     KIO::WorkerResult locate(const QUrl &url, Location &location, int &node);
@@ -410,8 +411,8 @@ KIO::WorkerResult LibArchiveWorker::splitUrl(const QUrl &url, Location &location
         if (!info.exists()) {
             return KIO::WorkerResult::fail(KIO::ERR_DOES_NOT_EXIST, url.toDisplayString());
         }
-        if (info.isFile()) {
-            break;
+        if (info.isFile() || (m_amifuse && AmigaRdb::isBlockDevice(prefix))) {
+            break; // amifuse: also opens a disk, such as a CF card in a reader
         }
     }
     if (i == parts.size()) {
@@ -456,8 +457,58 @@ KIO::UDSEntry LibArchiveWorker::udsEntry(const Node &node, const QString &name) 
     return entry;
 }
 
+KIO::WorkerResult LibArchiveWorker::amigaDisks(bool listing)
+{
+    auto folder = [](const QString &name) {
+        KIO::UDSEntry entry;
+        entry.fastInsert(KIO::UDSEntry::UDS_NAME, name);
+        entry.fastInsert(KIO::UDSEntry::UDS_FILE_TYPE, S_IFDIR);
+        entry.fastInsert(KIO::UDSEntry::UDS_ACCESS, 0755);
+        return entry;
+    };
+    if (!listing) {
+        KIO::UDSEntry entry = folder(u"dev"_s);
+        entry.fastInsert(KIO::UDSEntry::UDS_DISPLAY_NAME, u"Amiga Disks"_s);
+        statEntry(entry);
+        return KIO::WorkerResult::pass();
+    }
+    KIO::UDSEntryList entries{folder(u"."_s)};
+    for (const AmigaRdb::Disk &disk : AmigaRdb::disks()) {
+        const QString name = QFileInfo(disk.device).fileName();
+        KIO::UDSEntry entry = folder(name);
+        entry.fastInsert(KIO::UDSEntry::UDS_SIZE, qint64(disk.size));
+        entry.fastInsert(KIO::UDSEntry::UDS_MODIFICATION_TIME, QFileInfo(disk.device).lastModified().toSecsSinceEpoch());
+        QString label = name;
+        if (!disk.name.isEmpty()) {
+            label += u"  ·  "_s + disk.name;
+        }
+        entry.fastInsert(KIO::UDSEntry::UDS_DISPLAY_NAME, label + u"  ·  "_s + KIO::convertSize(disk.size));
+        entry.fastInsert(KIO::UDSEntry::UDS_ICON_NAME, disk.removable ? u"media-flash"_s : u"drive-harddisk"_s);
+        QStringList partitions;
+        for (const AmigaRdb::Partition &p : disk.partitions) {
+            partitions << p.name;
+        }
+        entry.fastInsert(KIO::UDSEntry::UDS_COMMENT, partitions.join(u", "_s));
+        entries.append(entry);
+    }
+    listEntries(entries);
+    return KIO::WorkerResult::pass();
+}
+
 KIO::WorkerResult LibArchiveWorker::amifuseRequest(const QUrl &url, bool listing)
 {
+    // amifuse:/dev lists the disks with Amiga partitions; amifuse:/ leads there.
+    const QString path = QDir::cleanPath(url.path(QUrl::FullyDecoded));
+    if (path.isEmpty() || path == u"/"_s) {
+        QUrl disks = url;
+        disks.setPath(u"/dev"_s);
+        redirection(disks);
+        return KIO::WorkerResult::pass();
+    }
+    if (path == u"/dev"_s) {
+        return amigaDisks(listing);
+    }
+
     Location location;
     if (const KIO::WorkerResult split = splitUrl(url, location); !split.success()) {
         return split;

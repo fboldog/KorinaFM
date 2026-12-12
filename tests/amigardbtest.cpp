@@ -23,6 +23,7 @@ private Q_SLOTS:
     void badChecksum();
     void foreignFloppy();
     void notADisk();
+    void blockDevices();
 
 private:
     QString writeFile(const QString &name, const QByteArray &data);
@@ -125,6 +126,29 @@ void AmigaRdbTest::notADisk()
     QVERIFY(!AmigaRdb::isMountableImage(writeFile(u"zeros.hdf"_s, QByteArray(64 * 1024, '\0'))));
     QVERIFY(!AmigaRdb::isMountableImage(writeFile(u"text.txt"_s, "RDSK is not enough\n")));
     QVERIFY(!AmigaRdb::isMountableImage(m_dir.filePath(u"missing.hdf"_s)));
+}
+
+void AmigaRdbTest::blockDevices()
+{
+    // Only block devices count as disks: not image files, folders or character devices.
+    const QString image = m_dir.filePath(u"plain.hdf"_s);
+    QFile file(image);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QByteArray(4096, '\0'));
+    file.close();
+    QVERIFY(!AmigaRdb::isBlockDevice(image));
+    QVERIFY(!AmigaRdb::isBlockDevice(m_dir.path()));
+    QVERIFY(!AmigaRdb::isBlockDevice(u"/dev/null"_s));
+    QVERIFY(!AmigaRdb::isBlockDevice(m_dir.filePath(u"missing"_s)));
+
+    // Whatever is attached here: every disk listed is a readable block device with
+    // named partitions.
+    for (const AmigaRdb::Disk &disk : AmigaRdb::disks()) {
+        QVERIFY2(AmigaRdb::isBlockDevice(disk.device), qPrintable(disk.device));
+        QVERIFY(!disk.partitions.isEmpty());
+        QVERIFY(disk.size > 0);
+        QVERIFY(AmigaRdb::isMountableImage(disk.device));
+    }
 }
 
 QTEST_GUILESS_MAIN(AmigaRdbTest)

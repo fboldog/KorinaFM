@@ -416,6 +416,8 @@ void Pane::goUp()
         const QFileInfo archive(current.adjusted(QUrl::StripTrailingSlash).path());
         parent = QUrl::fromLocalFile(archive.absolutePath());
         select = QUrl::fromLocalFile(archive.absoluteFilePath());
+    } else if (current.scheme() == AmigaMounts::Protocol && QDir::cleanPath(current.path()) == u"/dev"_s) {
+        return; // the list of Amiga disks is the top: amifuse:/ leads back to it
     } else {
         parent = KIO::upUrl(current);
     }

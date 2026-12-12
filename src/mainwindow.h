@@ -38,6 +38,7 @@ private:
     // Unmounts the Amiga partitions (AmiFUSE) that no pane shows, unless a file operation
     // is running; with all, every one (on quit).
     void unmountDisks(bool all);
+    void addAmigaDisksPlace();
     void viewFile();
     void editFile();
     void copyFiles();

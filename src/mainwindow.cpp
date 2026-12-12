@@ -73,6 +73,7 @@ MainWindow::MainWindow(const QList<QUrl> &urls, QWidget *parent)
 
     KIO::FileUndoManager::self()->uiInterface()->setParentWidget(this);
 
+    addAmigaDisksPlace();
     setupActions();
     setupGUI(QSize(1200, 760), Keys | StatusBar | Save | Create);
     statusBar()->hide(); // only shown for transient messages
@@ -501,6 +502,29 @@ void MainWindow::showPlaces()
     auto *palette = new CommandPalette(i18n("Go to place…"), entries, this);
     connect(palette, &QDialog::finished, this, &MainWindow::restoreFocusAfterPopup);
     palette->popup();
+}
+
+void MainWindow::addAmigaDisksPlace()
+{
+#ifdef Q_OS_LINUX
+    // Disks with Amiga partitions (CF and SD cards) have no volume KDE could list under
+    // Devices, so Places gets an entry leading to them. It is added once, and only this
+    // app shows it: other KDE apps can't open amifuse:/. Removed from Places, it stays
+    // removed.
+    KConfigGroup state = KSharedConfig::openStateConfig()->group(u"AmigaDisks"_s);
+    if (state.readEntry("PlaceAdded", false)) {
+        return;
+    }
+    QUrl url;
+    url.setScheme(AmigaMounts::Protocol);
+    url.setPath(u"/dev"_s);
+    const QModelIndex closest = m_places->closestItem(url);
+    if (!closest.isValid() || !m_places->url(closest).matches(url, QUrl::StripTrailingSlash)) {
+        m_places->addPlace(i18n("Amiga Disks"), url, u"media-flash"_s, QCoreApplication::applicationName());
+    }
+    state.writeEntry("PlaceAdded", true);
+    state.sync();
+#endif
 }
 
 void MainWindow::addPlace()

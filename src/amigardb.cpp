@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "amigardb.h"
 
+#include <QDir>
 #include <QFile>
 #include <QSet>
 
 #include <algorithm>
 #include <numeric>
 #include <optional>
+#include <sys/stat.h>
+
+#ifdef Q_OS_LINUX
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -43,6 +50,21 @@ bool checksumOk(const QByteArray &block)
         sum += be32(block, int(i * 4));
     }
     return sum == 0;
+}
+
+// The size of an image, or of a block device, which reports a size of 0 to stat().
+qint64 sizeOf(QFile &file)
+{
+    if (file.size() > 0) {
+        return file.size();
+    }
+#ifdef Q_OS_LINUX
+    quint64 bytes = 0;
+    if (file.handle() >= 0 && ioctl(file.handle(), BLKGETSIZE64, &bytes) == 0) {
+        return qint64(bytes);
+    }
+#endif
+    return 0;
 }
 
 QByteArray readAt(QFile &file, qint64 offset, qint64 size)
@@ -186,7 +208,7 @@ QString AmigaRdb::dosTypeName(quint32 dosType)
 bool AmigaRdb::isMountableImage(const QString &path)
 {
     QFile file(path);
-    if (!file.open(QIODevice::ReadOnly) || file.size() < ScanBlock) {
+    if (!file.open(QIODevice::ReadOnly) || sizeOf(file) < ScanBlock) {
         return false;
     }
     if (isForeignFloppy(file)) {
@@ -198,6 +220,55 @@ bool AmigaRdb::isMountableImage(const QString &path)
         }
     }
     return false;
+}
+
+bool AmigaRdb::isBlockDevice(const QString &path)
+{
+    struct stat info {};
+    return ::stat(QFile::encodeName(path).constData(), &info) == 0 && S_ISBLK(info.st_mode);
+}
+
+QList<AmigaRdb::Disk> AmigaRdb::disks()
+{
+    QList<Disk> result;
+#ifdef Q_OS_LINUX
+    // Not disks, or not ones to open just to look: loop devices, RAM disks, optical drives,
+    // floppy drives (slow to answer), RAID and device mapper volumes, network block devices.
+    static const QStringList skipped{u"loop"_s, u"ram"_s, u"zram"_s, u"sr"_s, u"fd"_s, u"md"_s, u"dm-"_s, u"nbd"_s};
+    auto sysValue = [](const QString &disk, const QString &name) {
+        QFile file(u"/sys/block/"_s + disk + u'/' + name);
+        return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()).simplified() : QString();
+    };
+    const QStringList names = QDir(u"/sys/block"_s).entryList(QDir::AllEntries | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &name : names) {
+        if (std::any_of(skipped.begin(), skipped.end(), [&name](const QString &prefix) {
+                return name.startsWith(prefix);
+            })) {
+            continue;
+        }
+        const QString device = u"/dev/"_s + name;
+        {
+            QFile file(device);
+            if (!file.open(QIODevice::ReadOnly)) {
+                continue; // not readable by this user, or a card reader without a card
+            }
+            const QList<QList<RawPartition>> rdbs = readRdbs(file);
+            if (std::none_of(rdbs.begin(), rdbs.end(), [](const QList<RawPartition> &rdb) {
+                    return !rdb.isEmpty();
+                })) {
+                continue;
+            }
+        }
+        Disk disk;
+        disk.device = device;
+        disk.name = QString(sysValue(name, u"device/vendor"_s) + u' ' + sysValue(name, u"device/model"_s)).simplified();
+        disk.size = sysValue(name, u"size"_s).toULongLong() * 512; // always in 512-byte sectors
+        disk.removable = sysValue(name, u"removable"_s) == u"1"_s;
+        disk.partitions = partitions(device);
+        result.append(disk);
+    }
+#endif
+    return result;
 }
 
 QList<AmigaRdb::Partition> AmigaRdb::partitions(const QString &path)

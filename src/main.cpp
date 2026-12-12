@@ -5,6 +5,7 @@
 #include <KAboutData>
 #include <KIconTheme>
 #include <KLocalizedString>
+#include <KProtocolInfo>
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -61,7 +62,14 @@ int main(int argc, char **argv)
 
     QList<QUrl> urls;
     for (const QString &arg : parser.positionalArguments()) {
-        urls << QUrl::fromUserInput(arg, QDir::currentPath(), QUrl::AssumeLocalFile);
+        // A URL whose scheme KIO knows (sftp:, amifuse:...) stays a URL; anything else is a
+        // path. One letter is no scheme: C:\ is a Windows path.
+        const QUrl url(arg);
+        if (url.scheme().size() > 1 && KProtocolInfo::isKnownProtocol(url.scheme())) {
+            urls << url;
+        } else {
+            urls << QUrl::fromUserInput(arg, QDir::currentPath(), QUrl::AssumeLocalFile);
+        }
     }
 
     auto *window = new MainWindow(urls);

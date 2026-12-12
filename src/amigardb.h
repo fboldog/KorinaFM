@@ -26,8 +26,24 @@ public:
         bool automount = true;
     };
 
+    // A disk attached to this machine that holds an Amiga RDB, such as a CF or SD card.
+    struct Disk {
+        QString device; // e.g. /dev/sda
+        QString name; // vendor and model, as the kernel reports them
+        quint64 size = 0; // bytes
+        bool removable = false;
+        QList<Partition> partitions;
+    };
+
     // A hard disk image (RDB or Emu68 MBR) or a floppy image with a foreign file system.
+    // path may also be a block device.
     static bool isMountableImage(const QString &path);
+
+    static bool isBlockDevice(const QString &path);
+
+    // The whole disks with Amiga partitions that this user can read (on Linux; elsewhere
+    // none). Each is opened to look for an RDB.
+    static QList<Disk> disks();
 
     // Partitions of the image at path; a foreign floppy gives one, with an empty name.
     // Empty when path holds neither.

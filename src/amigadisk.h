@@ -8,6 +8,9 @@
 #include <QStringList>
 
 #include <functional>
+#include <memory>
+
+class QFile;
 
 /*
  * Read-only access to Amiga floppy disk images (.adf, and compressed ones such as .adz)
@@ -38,8 +41,9 @@ public:
         quint32 headerBlock = 0; // pass to readFile()
     };
 
-    // True when path is a disk image with an AmigaDOS file system. Raw images are checked
-    // by reading two blocks; compressed ones are unpacked (they are small).
+    // True when path is a disk image with an AmigaDOS file system: a floppy, or a hard
+    // disk partition saved on its own (a partition hardfile, no RDB). Raw images are
+    // checked by reading two blocks; compressed floppies are unpacked (they are small).
     static bool isDiskImage(const QString &path);
 
     bool load(const QString &path, QString *error);
@@ -67,7 +71,8 @@ private:
     QString pathOf(quint32 block) const;
     void walk(quint32 dirBlock, const QStringList &prefix, QList<Entry> &out, QSet<quint32> &seen, int depth) const;
 
-    QByteArray m_image;
+    QByteArray m_image; // the whole image, or a view of m_file's mapping
+    std::shared_ptr<QFile> m_file; // a mapped raw image
     quint32 m_blocks = 0;
     quint32 m_root = 0;
     quint8 m_flags = 0; // the last byte of the DOS type: bit 0 FFS, bit 1 international, bit 2 dir cache;

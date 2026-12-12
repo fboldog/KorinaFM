@@ -148,6 +148,16 @@ void DetectionTest::detect_data()
     QByteArray unknownType = disk;
     unknownType[3] = 8;
     QTest::newRow("adf with an unknown DOS type") << writeFile(u"dos8.adf"_s, unknownType) << QString() << QString();
+    // A partition hardfile (no RDB) of any size, with its root block in the middle: read
+    // natively like a floppy. Here the floppy's root block moved to block 4096 of 8192.
+    QByteArray hardfile(8192 * 512, '\0');
+    hardfile.replace(0, 512, disk.left(512));
+    hardfile.replace(4096 * 512, 512, disk.mid(880 * 512, 512));
+    QTest::newRow("partition hardfile") << writeFile(u"work.hdf"_s, hardfile) << QString() << Archives::AmigaDiskProtocol;
+    QByteArray dosOnly(8192 * 512, '\0');
+    dosOnly.replace(0, 4, QByteArray("DOS\1", 4));
+    QTest::newRow("DOS boot block, no root") << writeFile(u"empty.hdf"_s, dosOnly) << QString() << QString();
+
     // Hard disks (RDB) and floppies with other file systems: Enter opens them in their
     // program, Ctrl+Down lists the partitions, which AmiFUSE mounts.
     QTest::newRow("hdf") << writeFile(u"disk.hdf"_s, AmigaRdbWriter::write({{"DH0"}, {"DH1"}})) << QString() << AmigaMounts::Protocol;
@@ -226,6 +236,18 @@ void DetectionTest::normalized()
     root.setScheme(Archives::LibArchiveProtocol);
     QVERIFY(Archives::isArchiveRoot(root));
     QVERIFY(!Archives::isArchiveRoot(inside));
+
+    // amifuse:/dev lists the disks with Amiga partitions, and amifuse:/ leads there; a
+    // folder holding no disk image is a local folder.
+    for (const QString &path : {u"/"_s, u"/dev"_s, u"/dev/"_s}) {
+        QUrl disks;
+        disks.setScheme(AmigaMounts::Protocol);
+        disks.setPath(path);
+        QCOMPARE(Archives::normalized(disks), disks);
+    }
+    QUrl folder = QUrl::fromLocalFile(m_dir.path());
+    folder.setScheme(AmigaMounts::Protocol);
+    QCOMPARE(Archives::normalized(folder), QUrl::fromLocalFile(m_dir.path()));
 }
 
 QTEST_GUILESS_MAIN(DetectionTest)

@@ -7,6 +7,7 @@
 #include <KProtocolInfo>
 #include <KProtocolManager>
 
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QMimeDatabase>
@@ -178,6 +179,20 @@ QUrl Archives::normalized(const QUrl &url)
 {
     if (!isOwnProtocol(url.scheme()) || !archiveFileIn(url.path()).isEmpty()) {
         return url;
+    }
+    if (url.scheme() == AmigaMounts::Protocol) {
+        // The list of Amiga disks, and the disks in it: block devices, not files.
+        const QString path = QDir::cleanPath(url.path());
+        if (path == u"/"_s || path == u"/dev"_s) {
+            return url;
+        }
+        QString prefix;
+        for (const QString &part : path.split(u'/', Qt::SkipEmptyParts)) {
+            prefix += u'/' + part;
+            if (AmigaRdb::isBlockDevice(prefix)) {
+                return url;
+            }
+        }
     }
     QUrl local = url;
     local.setScheme(u"file"_s);

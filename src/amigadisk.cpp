@@ -7,6 +7,7 @@
 #include <QtEndian>
 
 #include <algorithm>
+#include <memory>
 
 #include <archive.h>
 #include <archive_entry.h>
@@ -58,9 +59,22 @@ constexpr int O_SEC_TYPE = 0x1fc;
 constexpr int O_OFS_DATA_SIZE = 0x00c;
 constexpr int OfsHeaderSize = 24;
 
-bool isRawSize(qint64 size)
+bool isFloppySize(qint64 size)
 {
     return size == DoubleDensity || size == HighDensity;
+}
+
+// A floppy, or a hard disk partition saved on its own (a UAE/Amiberry "partition
+// hardfile" without an RDB): whole blocks, more than the two boot blocks and a root.
+bool isRawSize(qint64 size)
+{
+    return size % BlockSize == 0 && size >= 4 * BlockSize;
+}
+
+// The root block sits in the middle of the partition: (last block + 2 reserved) / 2.
+quint32 rootBlockOf(quint32 blocks)
+{
+    return (blocks + 1) / 2;
 }
 
 // DOS\0 to DOS\7: OFS/FFS, plain, international, directory cache or long file names.
@@ -96,7 +110,7 @@ QByteArray uncompressedImage(const QString &path)
         while (total < image.size() && (read = archive_read_data(a, image.data() + total, image.size() - total)) > 0) {
             total += read;
         }
-        image.truncate(read < 0 || !isRawSize(total) ? 0 : total);
+        image.truncate(read < 0 || !isFloppySize(total) ? 0 : total);
     }
     archive_read_free(a);
     return image;
@@ -109,17 +123,14 @@ QByteArray readImage(const QString &path, QString *error)
         *error = file.errorString();
         return {};
     }
-    if (isRawSize(file.size())) {
-        return file.readAll();
-    }
     if (file.size() > MaxCompressedSize) {
-        *error = u"not a floppy disk image"_s;
+        *error = u"not an Amiga disk image"_s;
         return {};
     }
     file.close();
     QByteArray image = uncompressedImage(path);
     if (image.isEmpty()) {
-        *error = u"not a floppy disk image"_s;
+        *error = u"not an Amiga disk image"_s;
     }
     return image;
 }
@@ -138,9 +149,10 @@ bool AmigaDisk::isDiskImage(const QString &path)
     if (!file.open(QIODevice::ReadOnly)) {
         return false;
     }
-    if (isRawSize(file.size())) {
+    if (isRawSize(file.size()) && file.peek(4).startsWith("DOS")) {
         const QByteArray boot = file.read(4);
-        if (!hasDosType(boot) || !file.seek(file.size() / 2)) { // the root block sits in the middle
+        const qint64 root = qint64(rootBlockOf(quint32(file.size() / BlockSize))) * BlockSize;
+        if (!hasDosType(boot) || !file.seek(root)) {
             return false;
         }
         return hasRootBlock(file.read(BlockSize));
@@ -163,6 +175,25 @@ bool AmigaDisk::isDiskImage(const QString &path)
 
 bool AmigaDisk::load(const QString &path, QString *error)
 {
+    // A raw image is mapped rather than read: a hard disk partition can be hundreds of
+    // megabytes, of which a listing touches a few blocks.
+    auto file = std::make_unique<QFile>(path);
+    if (!file->open(QIODevice::ReadOnly)) {
+        *error = file->errorString();
+        return false;
+    }
+    if (isRawSize(file->size()) && file->peek(4).startsWith("DOS")) {
+        if (uchar *mapped = file->map(0, file->size())) {
+            const QByteArray image = QByteArray::fromRawData(reinterpret_cast<const char *>(mapped), file->size());
+            if (!open(image, error)) {
+                return false;
+            }
+            m_file = std::move(file); // keeps the mapping alive
+            return true;
+        }
+        return open(file->readAll(), error);
+    }
+    file.reset();
     const QByteArray image = readImage(path, error);
     return !image.isEmpty() && open(image, error);
 }
@@ -170,7 +201,7 @@ bool AmigaDisk::load(const QString &path, QString *error)
 bool AmigaDisk::open(const QByteArray &image, QString *error)
 {
     if (!isRawSize(image.size())) {
-        *error = u"not a floppy disk image"_s;
+        *error = u"not an Amiga disk image"_s;
         return false;
     }
     if (!hasDosType(image)) {
@@ -179,7 +210,7 @@ bool AmigaDisk::open(const QByteArray &image, QString *error)
     }
     m_image = image;
     m_blocks = quint32(image.size() / BlockSize);
-    m_root = m_blocks / 2;
+    m_root = rootBlockOf(m_blocks);
     m_flags = quint8(image.at(3));
     if (!isHeader(m_root) || qint32(longAt(m_root, O_SEC_TYPE)) != ST_ROOT) {
         m_image.clear();

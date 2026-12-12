@@ -43,6 +43,7 @@ private Q_SLOTS:
     void xdftoolPath();
     void amigaDiskWriting();
     void amigaDiskLongNames();
+    void amigaHardfile();
     void missingEntry();
 
 private:
@@ -421,6 +422,42 @@ void ArchiveTest::amigaDiskLongNames()
     QVERIFY2(check.load(disk, &error), qPrintable(error));
     QVERIFY(check.hasLongNames());
     QCOMPARE(check.entries().last().comment, u"a comment"_s);
+}
+
+void ArchiveTest::amigaHardfile()
+{
+    // A hard disk partition saved on its own (Amiberry/UAE "partition hardfile", no RDB):
+    // any size, the root block in the middle. Made by xdftool, read natively.
+    const QString xdftool = AmigaSettings::xdftool();
+    if (xdftool.isEmpty()) {
+        QSKIP("xdftool (amitools) not found; set KORINAFM_XDFTOOL to run this test");
+    }
+    const QString disk = m_dir.filePath(u"work.hdf"_s);
+    const QString source = m_dir.filePath(u"hardfile-source.txt"_s);
+    QFile file(source);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("on a hard file\n");
+    file.close();
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(xdftool, {u"-s"_s, u"+sep+"_s, disk, u"create"_s, u"size=4Mi"_s, u"+sep+"_s, u"format"_s, u"Work"_s, u"ffs"_s,
+                            u"+sep+"_s, u"makedir"_s, u"Tools"_s, u"+sep+"_s, u"write"_s, source, u"Tools/note.txt"_s});
+    QVERIFY(process.waitForFinished(60000));
+    QVERIFY2(process.exitCode() == 0, process.readAll().constData());
+    QCOMPARE(QFileInfo(disk).size(), qint64(4 * 1024 * 1024));
+
+    QVERIFY(AmigaDisk::isDiskImage(disk));
+    QCOMPARE(listNames(adfUrl(disk)), QStringList{u"Tools"_s});
+    KIO::StoredTransferJob *get = KIO::storedGet(adfUrl(disk, u"Tools/note.txt"_s), KIO::NoReload, KIO::HideProgressInfo);
+    QVERIFY2(get->exec(), qPrintable(get->errorString()));
+    QCOMPARE(get->data(), QByteArray("on a hard file\n"));
+
+    AmigaDisk check;
+    QString error;
+    QVERIFY2(check.load(disk, &error), qPrintable(error));
+    QCOMPARE(check.volumeName(), u"Work"_s);
+    QVERIFY(check.isFastFileSystem());
+    QCOMPARE(check.entries().size(), 2);
 }
 
 void ArchiveTest::missingEntry()
