@@ -15,8 +15,8 @@
  * handlers; see amigamounts.h.
  *
  * The worker runs in its own process, so it reads korinafmrc on every call; changes in the
- * settings dialog apply at once. KORINAFM_XDFTOOL, KORINAFM_AMIFUSE and KORINAFM_ADF_WRITE
- * override the file (for tests).
+ * settings dialog apply at once. KORINAFM_XDFTOOL, KORINAFM_AMIFUSE, KORINAFM_ADF_WRITE and
+ * KORINAFM_AMIFUSE_WRITE override the file (for tests).
  */
 namespace AmigaSettings
 {
@@ -38,8 +38,14 @@ void setAmifuseSetting(const QString &pathOrFolder);
 QString resolveAmifuse(const QString &setting);
 QString amifuse();
 
-// Whether files on disk images may be changed (copy to, delete, rename, new folder).
-// Off by default: it writes into the user's disk images in place.
+// Whether files on floppy images may be changed through xdftool (copy to, delete, rename,
+// new folder). Off by default: it writes into the user's disk images in place.
 bool writingAllowed();
 void setWritingAllowed(bool allowed);
+
+// Whether AmiFUSE mounts disks writable (amifuse mount --write): hard disk images, foreign
+// floppies and attached cards. Off by default; until set, it follows writingAllowed(),
+// which used to cover both.
+bool amifuseWritingAllowed();
+void setAmifuseWritingAllowed(bool allowed);
 }

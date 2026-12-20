@@ -5,6 +5,7 @@
 #include <KIO/CopyJob>
 #include <KIO/DeleteOrTrashJob>
 #include <KIO/FileUndoManager>
+#include <KIO/JobUiDelegate>
 #include <KIO/JobUiDelegateFactory>
 #include <KIO/MkpathJob>
 #include <KIO/OpenUrlJob>
@@ -14,8 +15,12 @@
 #include <KMessageBox>
 #include <KPropertiesDialog>
 #include <KTerminalLauncherJob>
+#include <kio/askuseractioninterface.h>
+#include <kio/widgetsaskuseractionhandler.h>
 
+#include <QDateTime>
 #include <QDialog>
+#include <QFile>
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -23,7 +28,10 @@
 #include <QLineEdit>
 #include <QMimeDatabase>
 #include <QPushButton>
+#include <QTimer>
 #include <QVBoxLayout>
+
+#include <optional>
 
 using namespace Qt::StringLiterals;
 
@@ -40,6 +48,125 @@ void prepareJob(KJob *job, QWidget *window)
         job->uiDelegate()->setAutoErrorHandlingEnabled(true);
     }
 }
+
+// KDE's own conflict dialogs, except that overwriting a file on a disk mounted with AmiFUSE
+// deletes the old file first. KIO overwrites by writing name.part and renaming it over the
+// old file while it is still open; AmiFUSE refuses that rename (an open Amiga file is
+// locked), so the copy fails and leaves the .part file behind. A new file is written in
+// place, as when nothing is overwritten.
+class AmigaOverwrites : public KIO::AskUserActionInterface
+{
+public:
+    explicit AmigaOverwrites(QObject *parent)
+        : KIO::AskUserActionInterface(parent)
+        , m_dialogs(new KIO::WidgetsAskUserActionHandler(this))
+    {
+        connect(m_dialogs, &AskUserActionInterface::askUserRenameResult, this, [this](KIO::RenameDialog_Result result, const QUrl &newUrl, KJob *job) {
+            answer(result, newUrl, job);
+        });
+        connect(m_dialogs, &AskUserActionInterface::askUserSkipResult, this, &AskUserActionInterface::askUserSkipResult);
+        connect(m_dialogs, &AskUserActionInterface::askUserDeleteResult, this, &AskUserActionInterface::askUserDeleteResult);
+        connect(m_dialogs, &AskUserActionInterface::messageBoxResult, this, &AskUserActionInterface::messageBoxResult);
+        connect(m_dialogs, &AskUserActionInterface::askIgnoreSslErrorsResult, this, &AskUserActionInterface::askIgnoreSslErrorsResult);
+    }
+
+    void askUserRename(KJob *job,
+                       const QString &title,
+                       const QUrl &src,
+                       const QUrl &dest,
+                       KIO::RenameDialog_Options options,
+                       KIO::filesize_t sizeSrc,
+                       KIO::filesize_t sizeDest,
+                       const QDateTime &ctimeSrc,
+                       const QDateTime &ctimeDest,
+                       const QDateTime &mtimeSrc,
+                       const QDateTime &mtimeDest) override
+    {
+        m_dest = dest;
+        m_destIsNewer = mtimeSrc.isValid() && mtimeDest.isValid() && mtimeDest >= mtimeSrc;
+        m_amigaFile = !(options & KIO::RenameDialog_DestIsDirectory) && dest.isLocalFile() && AmigaMounts::mountOf(dest.toLocalFile());
+        if (m_amigaFile && m_forAll) {
+            // "Overwrite All" was answered as Overwrite, so the job asks for each file.
+            const KIO::RenameDialog_Result result = *m_forAll;
+            QTimer::singleShot(0, this, [this, result, job] {
+                answer(result, {}, job);
+            });
+            return;
+        }
+        m_dialogs->askUserRename(job, title, src, dest, options, sizeSrc, sizeDest, ctimeSrc, ctimeDest, mtimeSrc, mtimeDest);
+    }
+
+    void askUserSkip(KJob *job, KIO::SkipDialog_Options options, const QString &errorText) override
+    {
+        m_dialogs->askUserSkip(job, options, errorText);
+    }
+
+    void askUserDelete(const QList<QUrl> &urls, DeletionType deletionType, ConfirmationType confirmationType, QWidget *parent) override
+    {
+        m_dialogs->askUserDelete(urls, deletionType, confirmationType, parent);
+    }
+
+    void requestUserMessageBox(MessageDialogType type,
+                               const QString &text,
+                               const QString &title,
+                               const QString &primaryActionText,
+                               const QString &secondaryActionText,
+                               const QString &primaryActionIconName,
+                               const QString &secondaryActionIconName,
+                               const QString &dontAskAgainName,
+                               const QString &details,
+                               QWidget *parent) override
+    {
+        m_dialogs->requestUserMessageBox(type,
+                                         text,
+                                         title,
+                                         primaryActionText,
+                                         secondaryActionText,
+                                         primaryActionIconName,
+                                         secondaryActionIconName,
+                                         dontAskAgainName,
+                                         details,
+                                         parent);
+    }
+
+    void askIgnoreSslErrors(const QVariantMap &sslErrorData, QWidget *parent) override
+    {
+        m_dialogs->askIgnoreSslErrors(sslErrorData, parent);
+    }
+
+private:
+    void answer(KIO::RenameDialog_Result result, const QUrl &newUrl, KJob *job)
+    {
+        if (m_amigaFile) {
+            if (result == KIO::Result_OverwriteAll || result == KIO::Result_OverwriteWhenOlder) {
+                m_forAll = result;
+            }
+            if (result == KIO::Result_OverwriteWhenOlder && m_destIsNewer) {
+                result = KIO::Result_Skip;
+            } else if (result == KIO::Result_Overwrite || result == KIO::Result_OverwriteAll || result == KIO::Result_OverwriteWhenOlder) {
+                QFile::remove(m_dest.toLocalFile());
+                result = KIO::Result_Overwrite;
+            }
+        }
+        Q_EMIT askUserRenameResult(result, newUrl, job);
+    }
+
+    KIO::WidgetsAskUserActionHandler *m_dialogs;
+    QUrl m_dest;
+    bool m_destIsNewer = false;
+    bool m_amigaFile = false;
+    std::optional<KIO::RenameDialog_Result> m_forAll;
+};
+
+// KIO's dialogs with other interfaces (its constructor taking them is protected).
+class JobUiDelegate : public KIO::JobUiDelegate
+{
+public:
+    JobUiDelegate(QWidget *window, const QList<QObject *> &interfaces)
+        : KIO::JobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window, interfaces)
+    {
+    }
+};
 
 QString describe(const KFileItemList &items)
 {
@@ -97,7 +224,13 @@ void FileOps::copyOrMove(const KFileItemList &items, const QUrl &defaultDestinat
         job = move ? KIO::move(sources, destination) : KIO::copy(sources, destination);
     }
     prepareJob(job, window);
+    resolveConflicts(job, window);
     KIO::FileUndoManager::self()->recordCopyJob(job);
+}
+
+void FileOps::resolveConflicts(KIO::CopyJob *job, QWidget *window)
+{
+    job->setUiDelegate(new JobUiDelegate(window, {new AmigaOverwrites(job)}));
 }
 
 void FileOps::createFolder(const QUrl &parentUrl, QWidget *window, const std::function<void(const QUrl &)> &created)

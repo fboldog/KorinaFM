@@ -20,7 +20,8 @@ using namespace Qt::StringLiterals;
 
 SettingsDialog::SettingsDialog(QWidget *parent)
     : QDialog(parent)
-    , m_allowWriting(new QCheckBox(i18n("Allow changes to disk images (copy into, delete, rename, new folder)"), this))
+    , m_allowWriting(new QCheckBox(i18n("Allow changes to floppy images with xdftool (copy into, delete, rename, new folder)"), this))
+    , m_amifuseWriting(new QCheckBox(i18n("Mount disks with AmiFUSE in write mode (hard disk images, PFS/SFS floppies, CF and SD cards)"), this))
 {
     setWindowTitle(i18n("Configure KorinaFM"));
     setAttribute(Qt::WA_DeleteOnClose);
@@ -48,7 +49,9 @@ SettingsDialog::SettingsDialog(QWidget *parent)
                i18n("The amifuse program, the folder of the Python venv it is installed in, or an AmiFUSE source folder with its .venv"));
 
     m_allowWriting->setChecked(AmigaSettings::writingAllowed());
-    auto *warning = new QLabel(i18n("Changes are written straight into the image file. Keep copies of disks you care about."), amiga);
+    m_amifuseWriting->setChecked(AmigaSettings::amifuseWritingAllowed());
+    m_amifuseWriting->setToolTip(i18n("Applies the next time a partition is opened; one already open is mounted again when nothing uses it."));
+    auto *warning = new QLabel(i18n("Changes are written straight into the image file or the card. Keep copies of disks you care about."), amiga);
     warning->setWordWrap(true);
     warning->setEnabled(false);
 
@@ -61,6 +64,7 @@ SettingsDialog::SettingsDialog(QWidget *parent)
     amigaLayout->addWidget(intro);
     amigaLayout->addLayout(form);
     amigaLayout->addWidget(m_allowWriting);
+    amigaLayout->addWidget(m_amifuseWriting);
     amigaLayout->addWidget(warning);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -141,5 +145,6 @@ void SettingsDialog::accept()
     AmigaSettings::setXdftoolSetting(m_xdftool.path->text().trimmed());
     AmigaSettings::setAmifuseSetting(m_amifuse.path->text().trimmed());
     AmigaSettings::setWritingAllowed(m_allowWriting->isChecked());
+    AmigaSettings::setAmifuseWritingAllowed(m_amifuseWriting->isChecked());
     QDialog::accept();
 }

@@ -1,0 +1,12 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+<!-- The same icons as installed, for a program run from its build folder. -->
+<qresource prefix="/icons/hicolor">
+    <file alias="16x16/places/korinafm-amiga.svg">16-places-korinafm-amiga.svg</file>
+    <file alias="22x22/places/korinafm-amiga.svg">22-places-korinafm-amiga.svg</file>
+    <file alias="scalable/places/korinafm-amiga.svg">sc-places-korinafm-amiga.svg</file>
+    <file alias="16x16/places/korinafm-amiga-check.svg">16-places-korinafm-amiga-check.svg</file>
+    <file alias="22x22/places/korinafm-amiga-check.svg">22-places-korinafm-amiga-check.svg</file>
+    <file alias="scalable/places/korinafm-amiga-check.svg">sc-places-korinafm-amiga-check.svg</file>
+</qresource>
+</RCC>

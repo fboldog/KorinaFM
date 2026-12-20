@@ -7,6 +7,10 @@
 #include <functional>
 
 class KJob;
+namespace KIO
+{
+class CopyJob;
+}
 class QWidget;
 
 /*
@@ -17,6 +21,10 @@ namespace FileOps
 {
 // Asks for the destination (prefilled with defaultDestination), then copies or moves.
 void copyOrMove(const KFileItemList &items, const QUrl &defaultDestination, bool move, QWidget *window);
+
+// Conflicts in a copy or move are asked about with KDE's dialogs; overwriting a file on an
+// AmiFUSE disk deletes the old one first (KIO's replace-by-rename fails there).
+void resolveConflicts(KIO::CopyJob *job, QWidget *window);
 
 // Asks for a name and creates the folder (nested paths like "a/b" are allowed).
 // created is called with the URL of the new top-level folder.

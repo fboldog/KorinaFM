@@ -40,4 +40,5 @@ private:
     ToolField m_xdftool;
     ToolField m_amifuse;
     QCheckBox *m_allowWriting;
+    QCheckBox *m_amifuseWriting;
 };

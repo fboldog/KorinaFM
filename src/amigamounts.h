@@ -44,7 +44,12 @@ QList<Mount> mounts();
 QString mount(const QString &image, const QString &partition, QString &error);
 
 // Unmounts and removes the mount point. Fails (busy) while a program uses files on it.
+// A card (block device) is flushed afterwards, so it can be pulled out.
 bool unmount(const QString &mountPoint, QString &error);
+
+// Where to go when leaving a mounted partition: the image's (or card's) partitions, or for
+// a floppy the folder holding it. select is set to the partition's (or floppy's) entry there.
+QUrl leaveUrl(const Mount &mount, QUrl &select);
 
 // The amifuse:/ URL of a place on a mounted partition, for showing it again after a restart:
 // amifuse:/home/me/Work.hdf/DH0/rest

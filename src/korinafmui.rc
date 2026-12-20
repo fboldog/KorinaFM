@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="korinafm" version="5"
+<gui name="korinafm" version="6"
      xmlns="http://www.kde.org/standards/kxmlgui/1.0"
      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:schemaLocation="http://www.kde.org/standards/kxmlgui/1.0 http://www.kde.org/standards/kxmlgui/1.0/kxmlgui.xsd">
@@ -15,6 +15,7 @@
       <Action name="file_rename"/>
       <Action name="file_mkdir"/>
       <Action name="file_new_disk"/>
+      <Action name="amiga_unmount"/>
       <Separator/>
       <Action name="file_trash"/>
       <Action name="file_delete"/>

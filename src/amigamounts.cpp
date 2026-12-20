@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "amigamounts.h"
+#include "amigardb.h"
 #include "amigasettings.h"
 
 #include <QDir>
@@ -13,6 +14,11 @@
 #include <QThread>
 
 #include <algorithm>
+
+#ifdef Q_OS_UNIX
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 using namespace Qt::StringLiterals;
 
@@ -101,6 +107,69 @@ QString errorLine(const QString &output)
     return lines.mid(std::max(0, int(lines.size()) - 2)).join(u' ').trimmed();
 }
 
+// Processes of this user: pid and command line arguments (Linux /proc).
+QList<std::pair<QString, QStringList>> processes()
+{
+    QList<std::pair<QString, QStringList>> result;
+    const QDir proc(u"/proc"_s);
+    for (const QString &pid : proc.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        if (pid.isEmpty() || !pid.front().isDigit()) {
+            continue;
+        }
+        QFile cmdline(proc.filePath(pid + u"/cmdline"_s));
+        if (cmdline.open(QIODevice::ReadOnly)) {
+            QStringList arguments;
+            for (const QByteArray &argument : cmdline.readAll().split('\0')) {
+                arguments << QFile::decodeName(argument);
+            }
+            result.append({pid, arguments});
+        }
+    }
+    return result;
+}
+
+// The AmiFUSE processes serving mountPoint (started with --mountpoint mountPoint).
+QStringList servers(const QString &mountPoint)
+{
+    QStringList pids;
+    for (const auto &[pid, arguments] : processes()) {
+        const qsizetype at = arguments.indexOf(u"--mountpoint"_s);
+        if (at >= 0 && at + 1 < arguments.size() && QDir::cleanPath(arguments.at(at + 1)) == QDir::cleanPath(mountPoint)) {
+            pids << pid;
+        }
+    }
+    return pids;
+}
+
+// Names of the programs with a file, folder or working directory on mountPoint.
+QStringList users(const QString &mountPoint)
+{
+    const QString clean = QDir::cleanPath(mountPoint);
+    auto on = [&clean](const QString &path) {
+        return path == clean || path.startsWith(clean + u'/');
+    };
+    QStringList names;
+    for (const auto &[pid, arguments] : processes()) {
+        const QString dir = u"/proc/"_s + pid;
+        bool uses = on(QFile::symLinkTarget(dir + u"/cwd"_s)) || on(QFile::symLinkTarget(dir + u"/root"_s));
+        const QDir fds(dir + u"/fd"_s);
+        for (const QString &fd : fds.entryList(QDir::AllEntries | QDir::System | QDir::NoDotAndDotDot)) {
+            if (uses) {
+                break;
+            }
+            uses = on(QFile::symLinkTarget(fds.filePath(fd)));
+        }
+        if (uses) {
+            QFile comm(dir + u"/comm"_s);
+            const QString name = comm.open(QIODevice::ReadOnly) ? QString::fromUtf8(comm.readAll()).trimmed() : pid;
+            if (!names.contains(name)) {
+                names << name;
+            }
+        }
+    }
+    return names;
+}
+
 QString safeName(QString name)
 {
     name.replace(u'/', u'_');
@@ -163,11 +232,17 @@ QString AmigaMounts::mount(const QString &image, const QString &partition, QStri
     }
 
     const QString imagePath = QFileInfo(image).canonicalFilePath();
+    const bool writable = AmigaSettings::amifuseWritingAllowed();
     QString mountPoint;
     for (const Mount &known : knownMounts()) {
         if (known.image == imagePath && known.partition == partition) {
             if (isMountPoint(known.mountPoint)) {
-                return known.mountPoint;
+                // Mounted the other way since the setting changed: mounted again, unless
+                // something still uses it.
+                QString busy;
+                if (QStorageInfo(known.mountPoint).isReadOnly() != writable || !unmount(known.mountPoint, busy)) {
+                    return known.mountPoint;
+                }
             }
             mountPoint = known.mountPoint; // mounted before: same place again
         }
@@ -189,7 +264,7 @@ QString AmigaMounts::mount(const QString &image, const QString &partition, QStri
         arguments << u"--partition"_s << partition;
     }
     arguments << u"--mountpoint"_s << mountPoint;
-    if (AmigaSettings::writingAllowed()) {
+    if (writable) {
         arguments << u"--write"_s;
     }
     bool ok = false;
@@ -213,33 +288,76 @@ QString AmigaMounts::mount(const QString &image, const QString &partition, QStri
 
 bool AmigaMounts::unmount(const QString &mountPoint, QString &error)
 {
+    const std::optional<Mount> source = readSource(mountPoint);
     if (isMountPoint(mountPoint)) {
+        // FUSE's own tool refuses while a program uses the disk. amifuse unmount would stop
+        // the AmiFUSE process then, and a change it is writing with it: it is only the
+        // fallback.
+        const QStringList serving = servers(mountPoint);
         bool ok = false;
         QString output;
-        if (const QString tool = AmigaSettings::amifuse(); !tool.isEmpty()) {
-            output = runTool(tool, {u"unmount"_s, mountPoint}, UnmountTimeoutMs, ok);
-        }
-        // Without AmiFUSE (its setting changed since), FUSE's own tool still unmounts.
+        bool tried = false;
         for (const QString &fusermount : {u"fusermount3"_s, u"fusermount"_s}) {
-            if (ok || !isMountPoint(mountPoint)) {
+            if (const QString program = QStandardPaths::findExecutable(fusermount); !program.isEmpty()) {
+                output = runTool(program, {u"-u"_s, mountPoint}, UnmountTimeoutMs, ok);
+                tried = true;
                 break;
             }
-            if (const QString program = QStandardPaths::findExecutable(fusermount); !program.isEmpty()) {
-                const QString fuseOutput = runTool(program, {u"-u"_s, mountPoint}, UnmountTimeoutMs, ok);
-                if (output.isEmpty()) {
-                    output = fuseOutput;
-                }
+        }
+        if (!tried) {
+            if (const QString tool = AmigaSettings::amifuse(); !tool.isEmpty()) {
+                output = runTool(tool, {u"unmount"_s, mountPoint}, UnmountTimeoutMs, ok);
             }
         }
         if (isMountPoint(mountPoint)) {
-            const QString reason = errorLine(output);
-            error = reason.isEmpty() ? QStringLiteral("The disk is still in use.") : reason;
+            const QStringList programs = users(mountPoint);
+            if (!programs.isEmpty()) {
+                error = QStringLiteral("It is in use by %1.").arg(programs.join(u", "_s));
+            } else {
+                const QString reason = errorLine(output);
+                error = reason.isEmpty() ? QStringLiteral("The disk is still in use.") : reason;
+            }
             return false;
+        }
+        // Unmounted, AmiFUSE writes what it still holds to the image and quits.
+        QElapsedTimer waited;
+        waited.start();
+        while (waited.elapsed() < UnmountTimeoutMs
+               && std::any_of(serving.cbegin(), serving.cend(), [](const QString &pid) {
+                      return QFileInfo::exists(u"/proc/"_s + pid);
+                  })) {
+            QThread::msleep(50);
         }
     }
     QDir().rmdir(mountPoint);
     QFile::remove(sourceFile(mountPoint));
+#ifdef Q_OS_UNIX
+    // AmiFUSE wrote to the card through the page cache: get it all onto the card before
+    // anyone pulls it out.
+    if (source && AmigaRdb::isBlockDevice(source->image)) {
+        if (const int fd = ::open(QFile::encodeName(source->image).constData(), O_RDONLY | O_CLOEXEC); fd >= 0) {
+            ::fsync(fd);
+            ::close(fd);
+        }
+    }
+#endif
     return true;
+}
+
+QUrl AmigaMounts::leaveUrl(const Mount &mount, QUrl &select)
+{
+    const QFileInfo image(mount.image);
+    QUrl url;
+    if (mount.partition.isEmpty()) {
+        url = QUrl::fromLocalFile(image.absolutePath());
+        select = QUrl::fromLocalFile(image.absoluteFilePath());
+    } else {
+        url.setScheme(Protocol);
+        url.setPath(image.absoluteFilePath());
+        select = url;
+        select.setPath(url.path() + u'/' + mount.partition);
+    }
+    return url;
 }
 
 QUrl AmigaMounts::sourceUrl(const Mount &mount, const QString &localPath)

@@ -19,6 +19,7 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryDir>
+#include <QStorageInfo>
 #include <QTest>
 
 using namespace Qt::StringLiterals;
@@ -33,6 +34,8 @@ private Q_SLOTS:
     void partitionsMatchRdbtool();
     void listPartitions();
     void mountWriteUnmount();
+    void writeModeChanges();
+    void busyDiskStaysMounted();
     void unknownFileSystem();
 
 private:
@@ -113,7 +116,7 @@ void AmifuseTest::initTestCase()
 
     // Everything the worker (a separate process) does follows these.
     qputenv("KORINAFM_MOUNT_DIR", QFile::encodeName(m_dir.filePath(u"mounts"_s)));
-    qputenv("KORINAFM_ADF_WRITE", "1"); // mount with --write
+    qputenv("KORINAFM_AMIFUSE_WRITE", "1"); // mount with --write
 
     // A 4 MiB disk: DH0 formatted as FFS ("Work"); DH1 bootable, of a file system no
     // driver is known for.
@@ -191,6 +194,57 @@ void AmifuseTest::mountWriteUnmount()
     QFile reread(again + u"/hello.txt"_s);
     QVERIFY(reread.open(QIODevice::ReadOnly));
     QCOMPARE(reread.readAll(), QByteArray("hello from linux\n"));
+    reread.close();
+    QVERIFY2(AmigaMounts::unmount(again, error), qPrintable(error));
+}
+
+void AmifuseTest::writeModeChanges()
+{
+    // With writing off a partition mounts read-only; turned on, the same partition is
+    // mounted again, writable, at the same place.
+    qputenv("KORINAFM_AMIFUSE_WRITE", "0");
+    QString error;
+    const QString readOnly = AmigaMounts::mount(m_image, u"DH0"_s, error);
+    QVERIFY2(!readOnly.isEmpty(), qPrintable(error));
+    QVERIFY(QStorageInfo(readOnly).isReadOnly());
+    QVERIFY(!QFile(readOnly + u"/denied.txt"_s).open(QIODevice::WriteOnly));
+
+    qputenv("KORINAFM_AMIFUSE_WRITE", "1");
+    const QString writable = AmigaMounts::mount(m_image, u"DH0"_s, error);
+    QCOMPARE(writable, readOnly);
+    QVERIFY(isMounted(writable));
+    QVERIFY(!QStorageInfo(writable).isReadOnly());
+    QVERIFY2(AmigaMounts::unmount(writable, error), qPrintable(error));
+}
+
+void AmifuseTest::busyDiskStaysMounted()
+{
+    QString error;
+    const QString mountPoint = AmigaMounts::mount(m_image, u"DH0"_s, error);
+    QVERIFY2(!mountPoint.isEmpty(), qPrintable(error));
+    const auto mount = AmigaMounts::mountOf(mountPoint);
+    QVERIFY(mount.has_value());
+    QUrl select;
+    QCOMPARE(AmigaMounts::leaveUrl(*mount, select), url());
+    QCOMPARE(select, url(u"DH0"_s));
+
+    // A file open here: the disk is not pulled away from under it.
+    QFile file(mountPoint + u"/busy.txt"_s);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QVERIFY(!AmigaMounts::unmount(mountPoint, error));
+    QVERIFY2(error.contains(u"in use by amifusetest"_s), qPrintable(error));
+    QVERIFY(isMounted(mountPoint));
+
+    // Closed, it unmounts, and what was written is on the image once AmiFUSE has quit.
+    QCOMPARE(file.write("still here\n"), qint64(11));
+    file.close();
+    QVERIFY2(AmigaMounts::unmount(mountPoint, error), qPrintable(error));
+    QVERIFY(!isMounted(mountPoint));
+    const QString again = AmigaMounts::mount(m_image, u"DH0"_s, error);
+    QVERIFY2(!again.isEmpty(), qPrintable(error));
+    QFile reread(again + u"/busy.txt"_s);
+    QVERIFY(reread.open(QIODevice::ReadOnly));
+    QCOMPARE(reread.readAll(), QByteArray("still here\n"));
     reread.close();
     QVERIFY2(AmigaMounts::unmount(again, error), qPrintable(error));
 }

@@ -41,11 +41,12 @@ using namespace Qt::StringLiterals;
 namespace
 {
 // A drop asks what to do, then starts the copy or move as a job of its own.
-void trackDrop(KIO::DropJob *job)
+void trackDrop(KIO::DropJob *job, QWidget *window)
 {
     FileOps::track(job);
-    QObject::connect(job, &KIO::DropJob::copyJobStarted, [](KIO::CopyJob *copy) {
+    QObject::connect(job, &KIO::DropJob::copyJobStarted, [window](KIO::CopyJob *copy) {
         FileOps::track(copy);
+        FileOps::resolveConflicts(copy, window);
     });
 }
 
@@ -249,8 +250,8 @@ Pane::Pane(KFilePlacesModel *places, QWidget *parent)
             Q_EMIT activated(this);
         }
     });
-    connect(m_navigator, &KUrlNavigator::urlsDropped, this, [](const QUrl &destination, QDropEvent *event) {
-        trackDrop(KIO::drop(event, destination));
+    connect(m_navigator, &KUrlNavigator::urlsDropped, this, [this](const QUrl &destination, QDropEvent *event) {
+        trackDrop(KIO::drop(event, destination), window());
     });
 
     KDirLister *lister = m_model->dirLister();
@@ -402,16 +403,7 @@ void Pane::goUp()
     if (mount && QDir::cleanPath(current.toLocalFile()) == QDir::cleanPath(mount->mountPoint)) {
         // Out of a mounted partition: back to the image's partitions, or for a floppy to
         // the folder holding it.
-        const QFileInfo image(mount->image);
-        if (mount->partition.isEmpty()) {
-            parent = QUrl::fromLocalFile(image.absolutePath());
-            select = QUrl::fromLocalFile(image.absoluteFilePath());
-        } else {
-            parent.setScheme(AmigaMounts::Protocol);
-            parent.setPath(image.absoluteFilePath());
-            select = parent;
-            select.setPath(parent.path() + u'/' + mount->partition);
-        }
+        parent = AmigaMounts::leaveUrl(*mount, select);
     } else if (Archives::isArchiveRoot(current)) {
         const QFileInfo archive(current.adjusted(QUrl::StripTrailingSlash).path());
         parent = QUrl::fromLocalFile(archive.absolutePath());
@@ -688,7 +680,7 @@ void Pane::handleDrop(QDropEvent *event, const QModelIndex &target)
     }
     KIO::DropJob *job = KIO::drop(event, destination);
     KJobWidgets::setWindow(job, window());
-    trackDrop(job);
+    trackDrop(job, window());
 }
 
 void Pane::saveState(KConfigGroup &group) const

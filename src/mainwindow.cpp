@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mainwindow.h"
 #include "amigamounts.h"
+#include "amigardb.h"
 #include "commandpalette.h"
 #include "dirview.h"
 #include "fileops.h"
@@ -23,15 +24,20 @@
 #include <KMessageBox>
 #include <KStandardAction>
 #include <KToggleAction>
+#include <KXMLGUIFactory>
 
 #include <QApplication>
 #include <QClipboard>
 #include <QDir>
+#include <QFileInfo>
+#include <QHash>
 #include <QMenu>
 #include <QMimeData>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTimer>
+
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -76,6 +82,10 @@ MainWindow::MainWindow(const QList<QUrl> &urls, QWidget *parent)
     addAmigaDisksPlace();
     setupActions();
     setupGUI(QSize(1200, 760), Keys | StatusBar | Save | Create);
+    if (auto *fileMenu = qobject_cast<QMenu *>(guiFactory()->container(u"file"_s, this))) {
+        connect(fileMenu, &QMenu::aboutToShow, this, &MainWindow::updateUnmountAction);
+    }
+    updateUnmountAction();
     statusBar()->hide(); // only shown for transient messages
 
     readSettings(urls);
@@ -116,6 +126,7 @@ void MainWindow::setupActions()
                  &MainWindow::deleteFiles);
     createAction(u"file_properties"_s, i18n("Properties"), u"document-properties"_s, {QKeySequence(Qt::ALT | Qt::Key_Return)}, &MainWindow::showProperties);
     createAction(u"file_new_disk"_s, i18n("New Amiga Disk Image…"), u"media-floppy"_s, {}, &MainWindow::createDiskImage);
+    createAction(u"amiga_unmount"_s, i18n("Unmount Amiga Disk"), u"media-eject"_s, {}, &MainWindow::unmountAmigaDisk);
     KStandardAction::preferences(this, &MainWindow::showSettings, actionCollection());
     createAction(u"open_terminal"_s, i18n("Open Terminal Here"), u"utilities-terminal"_s, {QKeySequence(Qt::SHIFT | Qt::Key_F4)}, &MainWindow::openTerminal);
     KStandardAction::quit(this, &MainWindow::close, actionCollection());
@@ -213,6 +224,128 @@ void MainWindow::unmountDisks(bool all)
         // again the next time, and reused if it is opened again.
         QString error;
         AmigaMounts::unmount(mount.mountPoint, error);
+    }
+}
+
+QList<AmigaMounts::Mount> MainWindow::amigaMountsAt(Pane *pane) const
+{
+    // Paths the pane leads to: an image or device path matches its own mounts.
+    QStringList paths;
+    auto add = [&paths](const QUrl &url) {
+        if (url.isLocalFile()) {
+            const QString path = QDir::cleanPath(url.toLocalFile());
+            const auto mount = AmigaMounts::mountOf(path);
+            paths << (mount ? mount->image : path);
+        } else if (url.scheme() == AmigaMounts::Protocol) {
+            paths << QDir::cleanPath(url.path());
+        }
+    };
+    add(pane->url());
+    for (const KFileItem &item : pane->targetItems()) {
+        add(item.url());
+    }
+
+    QList<AmigaMounts::Mount> result;
+    for (const AmigaMounts::Mount &mount : AmigaMounts::mounts()) {
+        const QString image = QDir::cleanPath(mount.image);
+        if (std::any_of(paths.cbegin(), paths.cend(), [&image](const QString &path) {
+                return path == image || path.startsWith(image + u'/');
+            })) {
+            result << mount;
+        }
+    }
+    return result;
+}
+
+QList<AmigaMounts::Mount> MainWindow::unmountTargets() const
+{
+    QList<AmigaMounts::Mount> targets = amigaMountsAt(activePane());
+    return targets.isEmpty() ? AmigaMounts::mounts() : targets;
+}
+
+void MainWindow::updateUnmountAction()
+{
+    QAction *action = actionCollection()->action(u"amiga_unmount"_s);
+    // Disks in the order first mounted, each with its partitions.
+    QStringList images;
+    QHash<QString, QStringList> partitions;
+    for (const AmigaMounts::Mount &mount : unmountTargets()) {
+        if (!images.contains(mount.image)) {
+            images << mount.image;
+        }
+        if (!mount.partition.isEmpty()) {
+            partitions[mount.image] << mount.partition;
+        }
+    }
+    auto name = [](const QString &image) {
+        return QFileInfo(image).fileName().replace(u'&', u"&&"_s);
+    };
+    action->setEnabled(!images.isEmpty());
+    if (images.isEmpty()) {
+        action->setText(i18n("Unmount Amiga Disk"));
+    } else if (images.size() == 1) {
+        const QStringList parts = partitions.value(images.first());
+        action->setText(parts.isEmpty() ? i18nc("@action unmount a disk", "Unmount %1", name(images.first()))
+                                        : i18nc("@action disk (partitions)", "Unmount %1 (%2)", name(images.first()), parts.join(u", "_s)));
+    } else {
+        QStringList names;
+        for (const QString &image : std::as_const(images)) {
+            names << name(image);
+        }
+        action->setText(i18n("Unmount All Amiga Disks (%1)", names.join(u", "_s)));
+    }
+}
+
+void MainWindow::unmountAmigaDisk()
+{
+    auto status = [this](const QString &message) {
+        statusBar()->show();
+        statusBar()->showMessage(message, 4000);
+        QTimer::singleShot(4100, statusBar(), &QWidget::hide);
+    };
+    const QList<AmigaMounts::Mount> targets = unmountTargets();
+    if (targets.isEmpty()) {
+        status(i18n("No Amiga disk is mounted"));
+        return;
+    }
+    if (FileOps::busy()) {
+        KMessageBox::information(this, i18n("Files are still being copied or moved. Unmount the disk once that is done."));
+        return;
+    }
+
+    // The panes leave the partitions, to the list they were opened from.
+    for (Pane *pane : {m_left, m_right}) {
+        for (const AmigaMounts::Mount &mount : std::as_const(targets)) {
+            if (pane->showsMount(mount.mountPoint)) {
+                QUrl select;
+                const QUrl url = AmigaMounts::leaveUrl(mount, select);
+                pane->setUrl(url, select);
+                break;
+            }
+        }
+    }
+
+    QStringList unmounted;
+    QStringList failed;
+    bool card = false;
+    for (const AmigaMounts::Mount &mount : std::as_const(targets)) {
+        const QString image = QFileInfo(mount.image).fileName();
+        const QString name = mount.partition.isEmpty() ? image : i18nc("partition (disk)", "%1 (%2)", mount.partition, image);
+        QString error;
+        if (AmigaMounts::unmount(mount.mountPoint, error)) {
+            unmounted << name;
+            card = card || AmigaRdb::isBlockDevice(mount.image);
+        } else {
+            failed << i18nc("disk: reason", "%1: %2", name, error);
+        }
+    }
+    if (!failed.isEmpty()) {
+        KMessageBox::error(this,
+                           i18n("Could not unmount:\n%1\n\nClose the files from the disk in other programs, then try again.", failed.join(u'\n')));
+    }
+    if (!unmounted.isEmpty()) {
+        const QString names = unmounted.join(u", "_s);
+        status(card && failed.isEmpty() ? i18n("Unmounted %1. The card can be removed.", names) : i18n("Unmounted %1", names));
     }
 }
 
@@ -456,6 +589,7 @@ void MainWindow::toggleHiddenFiles(bool show)
 
 void MainWindow::showCommandPalette()
 {
+    updateUnmountAction();
     QList<PaletteEntry> entries;
     const QList<QAction *> actions = actionCollection()->actions();
     for (QAction *action : actions) {
@@ -511,16 +645,26 @@ void MainWindow::addAmigaDisksPlace()
     // Devices, so Places gets an entry leading to them. It is added once, and only this
     // app shows it: other KDE apps can't open amifuse:/. Removed from Places, it stays
     // removed.
-    KConfigGroup state = KSharedConfig::openStateConfig()->group(u"AmigaDisks"_s);
-    if (state.readEntry("PlaceAdded", false)) {
-        return;
-    }
+    const QString icon = u"korinafm-amiga-check"_s;
     QUrl url;
     url.setScheme(AmigaMounts::Protocol);
     url.setPath(u"/dev"_s);
     const QModelIndex closest = m_places->closestItem(url);
-    if (!closest.isValid() || !m_places->url(closest).matches(url, QUrl::StripTrailingSlash)) {
-        m_places->addPlace(i18n("Amiga Disks"), url, u"media-flash"_s, QCoreApplication::applicationName());
+    const bool exists = closest.isValid() && m_places->url(closest).matches(url, QUrl::StripTrailingSlash);
+
+    // The entry once had a generic card icon, then an Amiga "A": one still showing either
+    // gets the current one.
+    const QString oldIcon = exists ? m_places->bookmarkForIndex(closest).icon() : QString();
+    if (oldIcon == u"media-flash"_s || oldIcon == u"korinafm-amiga"_s) {
+        m_places->editPlace(closest, m_places->text(closest), url, icon, QCoreApplication::applicationName());
+    }
+
+    KConfigGroup state = KSharedConfig::openStateConfig()->group(u"AmigaDisks"_s);
+    if (state.readEntry("PlaceAdded", false)) {
+        return;
+    }
+    if (!exists) {
+        m_places->addPlace(i18n("Amiga Disks"), url, icon, QCoreApplication::applicationName());
     }
     state.writeEntry("PlaceAdded", true);
     state.sync();
@@ -575,6 +719,10 @@ void MainWindow::showContextMenu(Pane *pane, const QPoint &globalPos, bool onIte
         menu->addSeparator();
         fileActions->addActionsTo(menu);
         menu->addSeparator();
+        if (!amigaMountsAt(pane).isEmpty()) {
+            updateUnmountAction();
+            menu->addAction(action("amiga_unmount"));
+        }
         menu->addAction(action("file_properties"));
     } else {
         menu->addAction(action("file_mkdir"));
@@ -584,6 +732,10 @@ void MainWindow::showContextMenu(Pane *pane, const QPoint &globalPos, bool onIte
         menu->addAction(action("show_hidden"));
         menu->addAction(action("reload"));
         menu->addSeparator();
+        if (!amigaMountsAt(pane).isEmpty()) {
+            updateUnmountAction();
+            menu->addAction(action("amiga_unmount"));
+        }
         menu->addAction(action("file_properties"));
     }
     menu->popup(globalPos);

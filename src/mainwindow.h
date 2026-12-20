@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "amigamounts.h"
+
 #include <KXmlGuiWindow>
 #include <QUrl>
 
@@ -38,6 +40,16 @@ private:
     // Unmounts the Amiga partitions (AmiFUSE) that no pane shows, unless a file operation
     // is running; with all, every one (on quit).
     void unmountDisks(bool all);
+    // The mounted partitions of the disk the pane is on or points at: a partition it shows,
+    // a disk's or image's partition list, or a disk or image under the cursor.
+    QList<AmigaMounts::Mount> amigaMountsAt(Pane *pane) const;
+    // What Unmount Amiga Disk unmounts: the disk amigaMountsAt the active pane, or every
+    // mounted one.
+    QList<AmigaMounts::Mount> unmountTargets() const;
+    // Names those disks in the action's text, or disables it when nothing is mounted.
+    void updateUnmountAction();
+    // Unmounts the unmountTargets, so a card can be pulled out; the panes leave them first.
+    void unmountAmigaDisk();
     void addAmigaDisksPlace();
     void viewFile();
     void editFile();

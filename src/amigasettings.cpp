@@ -106,3 +106,19 @@ void AmigaSettings::setWritingAllowed(bool allowed)
     KConfig config(u"korinafmrc"_s, KConfig::SimpleConfig);
     group(config).writeEntry("AllowWriting", allowed);
 }
+
+bool AmigaSettings::amifuseWritingAllowed()
+{
+    if (qEnvironmentVariableIsSet("KORINAFM_AMIFUSE_WRITE")) {
+        return qEnvironmentVariableIntValue("KORINAFM_AMIFUSE_WRITE") != 0;
+    }
+    KConfig config(u"korinafmrc"_s, KConfig::SimpleConfig);
+    const KConfigGroup amiga = group(config);
+    return amiga.readEntry("AmifuseWrite", amiga.readEntry("AllowWriting", false));
+}
+
+void AmigaSettings::setAmifuseWritingAllowed(bool allowed)
+{
+    KConfig config(u"korinafmrc"_s, KConfig::SimpleConfig);
+    group(config).writeEntry("AmifuseWrite", allowed);
+}
