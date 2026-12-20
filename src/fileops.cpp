@@ -15,21 +15,25 @@
 #include <KLocalizedString>
 #include <KMessageBox>
 #include <KPropertiesDialog>
+#include <KStandardGuiItem>
 #include <KTerminalLauncherJob>
 #include <kio/askuseractioninterface.h>
 #include <kio/widgetsaskuseractionhandler.h>
 
+#include <QApplication>
 #include <QDateTime>
 #include <QDialog>
 #include <QFile>
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeDatabase>
 #include <QPushButton>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <optional>
@@ -50,7 +54,54 @@ void prepareJob(KJob *job, QWidget *window)
     }
 }
 
-// KDE's own conflict dialogs, except that overwriting a file on a disk mounted with AmiFUSE
+// Enter clicks the button it is installed on. A tool button only reacts to Space, and in a
+// dialog Enter goes to the default button instead (Cancel in KIO's conflict dialog).
+class EnterClicks : public QObject
+{
+public:
+    explicit EnterClicks(QToolButton *button)
+        : QObject(button)
+        , m_button(button)
+    {
+        button->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == m_button && event->type() == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent *>(event)->key();
+            if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+                m_button->click();
+                return true;
+            }
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
+private:
+    QToolButton *m_button;
+};
+
+// KIO's conflict dialog puts the focus in the new-name field. Move it to Overwrite (Write
+// Into for folders), so Enter overwrites. Typing a new name still works after a click or
+// Tab into the field. The button has no object name, so it is found by its label, taken
+// from the same translations KIO uses, which works in any language. If KIO changes the
+// dialog and no button matches, the dialog is left as it is.
+void focusOverwrite(QWidget *dialog)
+{
+    const QString overwrite = KStandardGuiItem::overwrite().text();
+    const QString writeInto = i18ndc("kio6", "Write files into an existing folder", "&Write Into");
+    for (QToolButton *button : dialog->findChildren<QToolButton *>()) {
+        if (button->isEnabled() && (button->text() == overwrite || button->text() == writeInto)) {
+            button->setFocus();
+            new EnterClicks(button);
+            return;
+        }
+    }
+}
+
+// KDE's own conflict dialogs, with the focus on Overwrite, except that overwriting a file on a disk mounted with AmiFUSE
 // deletes the old file first. KIO overwrites by writing name.part and renaming it over the
 // old file while it is still open; AmiFUSE refuses that rename (an open Amiga file is
 // locked), so the copy fails and leaves the .part file behind. A new file is written in
@@ -94,7 +145,14 @@ public:
             });
             return;
         }
+        // KIO creates and shows the dialog before askUserRename() returns.
+        const QList<QWidget *> before = QApplication::topLevelWidgets();
         m_dialogs->askUserRename(job, title, src, dest, options, sizeSrc, sizeDest, ctimeSrc, ctimeDest, mtimeSrc, mtimeDest);
+        for (QWidget *window : QApplication::topLevelWidgets()) {
+            if (window->inherits("KIO::RenameDialog") && !before.contains(window)) {
+                focusOverwrite(window);
+            }
+        }
     }
 
     void askUserSkip(KJob *job, KIO::SkipDialog_Options options, const QString &errorText) override
