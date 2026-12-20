@@ -10,8 +10,9 @@ class Document;
 }
 
 /*
- * F3 quick viewer: read-only text (through KTextEditor, so remote files work too)
- * and images. Other types are opened in their default application instead.
+ * F3 quick viewer: read-only text (through KTextEditor, so remote files work too),
+ * images and AmigaOS icons (.info files). Other types are opened in their default
+ * application instead.
  */
 class ViewerDialog : public QDialog
 {
@@ -22,7 +23,13 @@ public:
     static bool view(const KFileItem &item, QWidget *parent);
 
 private:
-    ViewerDialog(const KFileItem &item, bool image, QWidget *parent);
+    enum class Kind {
+        Text,
+        Image,
+        AmigaIcon,
+    };
+
+    ViewerDialog(const KFileItem &item, Kind kind, QWidget *parent);
 
     KTextEditor::Document *m_document = nullptr;
 };

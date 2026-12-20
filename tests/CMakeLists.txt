@@ -15,6 +15,12 @@ ecm_add_test(detectiontest.cpp ${CMAKE_SOURCE_DIR}/src/archives.cpp ${CMAKE_SOUR
 )
 target_include_directories(detectiontest PRIVATE ${CMAKE_SOURCE_DIR}/src)
 
+ecm_add_test(amigaicontest.cpp ${CMAKE_SOURCE_DIR}/src/amigaicon.cpp
+    TEST_NAME amigaicontest
+    LINK_LIBRARIES Qt6::Test Qt6::Gui
+)
+target_include_directories(amigaicontest PRIVATE ${CMAKE_SOURCE_DIR}/src)
+
 ecm_add_test(amigardbtest.cpp ${CMAKE_SOURCE_DIR}/src/amigardb.cpp
     TEST_NAME amigardbtest
     LINK_LIBRARIES Qt6::Test

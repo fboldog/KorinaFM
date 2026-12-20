@@ -2,6 +2,7 @@
 add_library(korinafm_viewer MODULE
     viewerplugin.cpp
     viewerdialog.cpp viewerdialog.h
+    ${CMAKE_SOURCE_DIR}/src/amigaicon.cpp
 )
 target_include_directories(korinafm_viewer PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_compile_definitions(korinafm_viewer PRIVATE TRANSLATION_DOMAIN="korinafm")
