@@ -7,6 +7,52 @@
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QPainter>
+#include <QApplication>
+#include <QStyledItemDelegate>
+
+namespace
+{
+// Keeps every name at the same distance from its icon. Breeze (6.8) pads the text on the
+// left only as far as the text leaves room, so a name that fills the column starts a few
+// pixels further left than a short one. Text is shortened here to the width that still
+// leaves Breeze its full padding.
+class ElidingDelegate : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+
+    // The width comes from option.rect at each paint, so resizing the window or a column
+    // shortens or lengthens the names on the next repaint.
+    void paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const override
+    {
+        m_painting = true;
+        QStyledItemDelegate::paint(painter, option, index);
+        m_painting = false;
+    }
+
+protected:
+    void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+    {
+        QStyledItemDelegate::initStyleOption(option, index);
+        // Only when painting: sizeHint() (fitting a column to its contents) needs the full text.
+        if (!m_painting || option->text.isEmpty()) {
+            return;
+        }
+        const QWidget *widget = option->widget;
+        const QStyle *style = widget ? widget->style() : QApplication::style();
+        // The text area the style gives a short text, less the side margins QCommonStyle
+        // removes again when it draws the text.
+        QStyleOptionViewItem shortText = *option;
+        shortText.text = QStringLiteral(" ");
+        const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, option, widget) + 1;
+        const int width = style->subElementRect(QStyle::SE_ItemViewItemText, &shortText, widget).width() - 2 * margin;
+        option->text = option->fontMetrics.elidedText(option->text, option->textElideMode, width);
+    }
+
+private:
+    mutable bool m_painting = false;
+};
+}
 
 DirView::DirView(QWidget *parent)
     : QTreeView(parent)
@@ -21,6 +67,7 @@ DirView::DirView(QWidget *parent)
     setSortingEnabled(true);
     setAlternatingRowColors(false);
     setTextElideMode(Qt::ElideMiddle);
+    setItemDelegate(new ElidingDelegate(this));
 
     setDragEnabled(true);
     setAcceptDrops(true);
