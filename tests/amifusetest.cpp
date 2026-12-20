@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Ferenc Boldog
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 // Hard disk images through AmiFUSE: amifuse:/ lists partitions, entering one mounts it and
 // redirects to the mount, AmigaMounts unmounts it. Needs AmiFUSE (KORINAFM_AMIFUSE: its
 // program, venv or source folder, with amitools' rdbtool beside it) and a usable FUSE;

@@ -1,0 +1,22 @@
+version = 1
+
+# Files that can't carry a license header (or don't need one).
+[[annotations]]
+path = [
+    "**/CMakeLists.txt",
+    "src/**.qrc",
+    "src/korinafmui.rc",
+    "src/kioworker/libarchive.json",
+    "org.kde.korinafm.desktop",
+    "macos/build.sh",
+    ".github/**",
+    ".gitignore",
+    "README.md",
+    "PLAN.md",
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".claude/**",
+    "docs/**",
+]
+SPDX-FileCopyrightText = "2026 Ferenc Boldog"
+SPDX-License-Identifier = "GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL"

@@ -1,4 +1,5 @@
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Ferenc Boldog
+// SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
 #include "mainwindow.h"
 #include "viewerloader.h"
 
@@ -45,7 +46,8 @@ int main(int argc, char **argv)
                      i18n("KorinaFM"),
                      u"0.1.0"_s,
                      i18n("Keyboard-driven dual-pane file manager"),
-                     KAboutLicense::GPL_V3);
+                     KAboutLicense::GPL_V2);
+    about.addLicense(KAboutLicense::GPL_V3); // GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL
     // The desktop file name doubles as the app ID that Qt registers with the desktop portal,
     // which fails noisily when the app runs uninstalled from the build folder.
     if (!QStandardPaths::locate(QStandardPaths::ApplicationsLocation, u"org.kde.korinafm.desktop"_s).isEmpty()) {

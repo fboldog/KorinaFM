@@ -112,3 +112,7 @@ ctest --test-dir build
 - [AmiFUSE](https://github.com/reinauer/AmiFUSE): open Amiga hard disk images. Needs FUSE.
 
 Set their paths in Settings → Configure KorinaFM.
+
+## License
+
+GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL (KDE's standard app license). See [LICENSES](LICENSES/).
